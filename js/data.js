@@ -10,7 +10,7 @@ const PLAYER = {
   // dodging is a burst of movement with NO invulnerability: get out of the red zone, don't roll through it.
   // Dodges chained within chainWindow cost more each time, and stamina waits longer to refill after one.
   dodgeCost: 18, dodgeTime: .32, dodgeRecovery: .16, dodgeDelay: .5, chainWindow: .9, chainMul: .6,
-  healAmount: 35, healTime: 1.2, injectors: 3, hurtStun: .2
+  healAmount: 35, healTime: .55, injectors: 3, hurtStun: .2, vigorHp: 15 // each Vigor graft found on the map
 };
 
 const WEAPONS = {
@@ -88,14 +88,15 @@ const ENEMY_DEFS = {
   },
   // ── mini-bosses: one guards each area's gate
   mother: {
-    name: 'Swarm Mother', r: 26, hp: 300, poise: 90, armor: 0, speed: 70, aggro: 340, leash: 520, xp: 600, mini: true, pref: 130, turn: 3, ichor: '#d4b04a',
+    name: 'Swarm Mother', r: 26, hp: 380, poise: 140, armor: 0, speed: 70, aggro: 340, leash: 520, xp: 600, mini: true, pref: 130, turn: 3, ichor: '#d4b04a',
     attacks: [
       { id: 'brood', range: 520, cd: 7, w: 1.0, a: .1, r: .7, dmg: 0, summon: { type: 'swarmer', n: 2, cap: 4 } },
       { id: 'spray', range: 360, min: 90, cd: 2.4, w: .7, a: .05, r: .7, dmg: 10, proj: { speed: 240, r: 7, life: 1.7, col: '#d4e04a' }, volley: 3, spread: .34 },
       { id: 'crush', range: 95, cd: 2, w: .75, a: .2, r: .8, dmg: 20, reach: 44, arc: 1.6, lunge: 420, red: true, track: 4, whiff: 1 }],
     phase2: { at: .5, speed: 1.3, label: 'Brood frenzy', attacks: [
       { id: 'burrow', range: 380, min: 120, cd: 5, w: 1.0, a: .45, r: 1.0, dmg: 24, red: true, leap: true, radius: 100, wave: { dmg: 12, max: 260, speed: 250 } },
-      { id: 'brood2', range: 600, cd: 6, w: .8, a: .1, r: .6, dmg: 0, summon: { type: 'swarmer', n: 3, cap: 5 } }] }
+      { id: 'brood2', range: 600, cd: 6, w: .8, a: .1, r: .6, dmg: 0, summon: { type: 'swarmer', n: 3, cap: 5 } },
+      { id: 'spray5', range: 360, min: 90, cd: 3, w: .75, a: .05, r: .7, dmg: 10, proj: { speed: 250, r: 7, life: 1.7, col: '#d4e04a' }, volley: 5, spread: .28 }] }
   },
   captain: {
     name: 'Bulwark Captain', r: 25, hp: 380, poise: 130, armor: .45, shield: true, speed: 72, aggro: 320, leash: 520, xp: 800, mini: true, pref: 62, turn: 3, ichor: '#e0a040',
@@ -110,12 +111,12 @@ const ENEMY_DEFS = {
   alpha: {
     name: 'Alpha Crusher', r: 34, hp: 460, poise: 180, armor: .3, speed: 78, aggro: 360, leash: 560, xp: 1000, mini: true, pref: 80, turn: 2.4, ichor: '#e07a4a',
     attacks: [
-      { id: 'slam', range: 120, cd: 3, w: 1.05, a: .12, r: 1.0, dmg: 22, shape: 'circle', radius: 100, offset: 44, red: true, slam: true, track: 2 },
-      { id: 'sweep', range: 110, cd: 1.6, w: .7, a: .16, r: .7, dmg: 20, reach: 110, arc: 2.6, lunge: 70, track: 3 },
+      { id: 'slam', range: 120, cd: 3, w: 1.05, a: .12, r: 1.0, dmg: 22, shape: 'circle', radius: 86, offset: 40, red: true, slam: true, track: 2 },
+      { id: 'sweep', range: 104, cd: 1.6, w: .7, a: .16, r: .7, dmg: 20, reach: 100, arc: 2.6, lunge: 70, track: 3, lockAim: true },
       { id: 'leap', range: 360, min: 140, cd: 5, w: .95, a: .4, r: 1.1, dmg: 28, red: true, leap: true, radius: 110, wave: { dmg: 14, max: 300, speed: 260 } }],
     phase2: { at: .5, speed: 1.3, label: 'Enraged', attacks: [
       { id: 'rockfall', range: 620, cd: 5, w: .9, a: .3, r: .8, dmg: 18, rockfall: { n: 6, r: 60, delay: 1.1, spread: 190 } },
-      { id: 'double', range: 120, cd: 4, steps: [{ w: 1.0, a: .12, r: .35, dmg: 22, shape: 'circle', radius: 100, offset: 44, red: true, slam: true, track: 2 }, { w: .7, a: .12, r: 1.1, dmg: 22, shape: 'circle', radius: 100, offset: 44, red: true, slam: true, track: 3 }] }] }
+      { id: 'double', range: 120, cd: 4, steps: [{ w: 1.0, a: .12, r: .35, dmg: 22, shape: 'circle', radius: 86, offset: 40, red: true, slam: true, track: 2 }, { w: .7, a: .12, r: 1.1, dmg: 22, shape: 'circle', radius: 86, offset: 40, red: true, slam: true, track: 3 }] }] }
   },
   excavator: { name: 'The Excavator', r: 46, hp: 1450, poise: 170, armor: .3, speed: 92, aggro: 99999, leash: 99999, xp: 3000, turn: 1.7, boss: true, ichor: '#ff9a3c', attacks: [] }
 };
@@ -196,6 +197,9 @@ const PICKUPS = [
   { id: 'log_outpost', kind: 'log', log: 'outpost', x: 60, y: 16 },
   { id: 'ammo2', kind: 'ammo', n: 16, x: 66, y: 32 },
   { id: 'inj1', kind: 'injector', x: 123, y: 14 },
+  { id: 'inj2', kind: 'injector', x: 64, y: 69 },
+  { id: 'vigor1', kind: 'vigor', x: 22, y: 40 },
+  { id: 'vigor2', kind: 'vigor', x: 93, y: 15 },
   { id: 'log_quarry', kind: 'log', log: 'quarry', x: 94, y: 21 },
   { id: 'ammo3', kind: 'ammo', n: 16, x: 106, y: 48 },
   { id: 'log_shaft', kind: 'log', log: 'shaft', x: 110, y: 57 }

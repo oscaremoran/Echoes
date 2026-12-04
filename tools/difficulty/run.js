@@ -7,10 +7,14 @@ const scen = [
   ['Collapsed Hollow', { save: s => { s.broken.hollow = true; }, place: at(33, 47) }, inReg('Collapsed Hollow')],
   ['Outpost Kestrel (Monoblade+Hammer)', { save: s => { s.owned.push('hammer'); s.slots[1] = 'hammer'; }, place: at(64, 24) }, inReg('Relay Outpost Kestrel')],
   ['Quarry (Monoblade+Daggers)', { save: s => { s.owned.push('daggers'); s.slots[1] = 'daggers'; s.lv = { vit: 1, end: 1, str: 1 }; }, place: at(90, 25) }, inReg('Open-Cut Quarry')],
+  ['Mini · Swarm Mother (Monoblade)', { solo: 'mother', place: at(56, 54) }, e => e.type === 'mother' || e.minion],
+  ['Mini · Bulwark Captain (Monoblade+Hammer)', { solo: 'captain', save: s => { s.owned.push('hammer'); s.slots[1] = 'hammer'; }, place: at(70, 26) }, e => e.type === 'captain'],
+  ['Mini · Alpha Crusher (Monoblade+Daggers)', { solo: 'alpha', save: s => { s.owned.push('daggers'); s.slots[1] = 'daggers'; s.lv = { vit: 1, end: 1, str: 1 }; }, place: at(100, 33) }, e => e.type === 'alpha'],
   ['Boss · Monoblade, level 1', { place: at(121, 64) }, e => e.d.boss],
   ['Boss · Rift Daggers, level 1', { save: s => { s.owned.push('daggers'); s.slots[0] = 'daggers'; }, place: at(121, 64) }, e => e.d.boss],
   ['Boss · Hammer, level 1', { save: s => { s.owned.push('hammer'); s.slots[0] = 'hammer'; }, place: at(121, 64) }, e => e.d.boss],
   ['Boss · Monoblade, levelled (+3 each, 4 inj)', { save: s => { s.lv = { vit: 3, end: 3, str: 3 }; s.maxInj = 4; s.inj = 4; }, place: at(121, 64) }, e => e.d.boss],
+  ...BRANCHES.map(B => ['Boss · Monoblade, full ' + B.name + ' branch', { save: s => { for (const p of PERKS) if (p.branch === B.id) s.perks[p.id] = true; s.ammo = 24; }, place: at(121, 64) }, e => e.d.boss]),
 ];
 const N = typeof TRIALS !== 'undefined' ? TRIALS : 10;
 for (const [name, setup, scope] of scen) for (const skill of (typeof SKILLS !== 'undefined' ? SKILLS : ['weak', 'average', 'good'])) {

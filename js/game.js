@@ -4,7 +4,7 @@ const SAVE_KEY = 'echoes-frontier-v1';
 const T2P = (t) => (t + .5) * TILE;
 function freshSave() {
   return { xp: 0, level: 1, lv: { vit: 0, end: 0, str: 0 }, owned: ['monoblade'], slots: ['monoblade', null], active: 0, maxInj: PLAYER.injectors, inj: PLAYER.injectors, ammo: 16,
-    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, sp: 0, stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
+    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, sp: 0, vigor: 0, seen: '', stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
 }
 const regionAt = (tx, ty) => REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1) || null;
 // Resonance Stations are safe ground: nothing spawns near them and enemies won't follow you onto them
@@ -50,11 +50,26 @@ Object.assign(G, {
     } catch (e) { }
     return null;
   },
-  persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch (e) { } },
+  persist() { try { this.save.seen = this.packSeen(); localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch (e) { } },
+  // ── explored map: one bit per tile, revealed around you as you walk, kept in the save
+  packSeen() {
+    if (!this.seen || typeof btoa === 'undefined') return this.save.seen || '';
+    const b = new Uint8Array(Math.ceil(this.seen.length / 8)); for (let i = 0; i < this.seen.length; i++) if (this.seen[i]) b[i >> 3] |= 1 << (i & 7);
+    let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s);
+  },
+  unpackSeen(str) {
+    const n = World.W * World.H, out = new Uint8Array(n);
+    try { if (str && typeof atob !== 'undefined') { const s = atob(str); for (let i = 0; i < n; i++) if (s.charCodeAt(i >> 3) & (1 << (i & 7))) out[i] = 1; } } catch (e) { }
+    return out;
+  },
+  reveal(px, py, r = 10) {
+    const cx = Math.floor(px / TILE), cy = Math.floor(py / TILE), W = World.W;
+    for (let y = Math.max(0, cy - r); y <= Math.min(World.H - 1, cy + r); y++) for (let x = Math.max(0, cx - r); x <= Math.min(W - 1, cx + r); x++) if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r) this.seen[y * W + x] = 1;
+  },
   wipe() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { } },
   start(save) {
     this.save = save || freshSave();
-    World.build(this.save.broken);
+    World.build(this.save.broken); this.seen = this.unpackSeen(this.save.seen); this.revealT = 0;
     const st = STATIONS.find(s => s.id === this.save.station) || STATIONS[0];
     this.player = new Player(T2P(st.x), T2P(st.y) + 40);
     this.cam.x = this.player.x; this.cam.y = this.player.y; this.hpTrail = this.player.hp;
@@ -134,7 +149,31 @@ Object.assign(G, {
     const p = this.player; if (p.state === 'dead' || this.dying) return 'none';
     if (p.iframe) return 'dodged'; // only finishers and abilities grant invulnerability; dodging does not
     p.hurt(info.dmg, info.from || src, info.kb || 220);
+    this.noteHit(src);
     return 'hit';
+  },
+
+  // What hit you, shown for a moment: the attack's zone lights up and a label names it
+  ATK_NAMES: { bite: 'Bite', slash: 'Slash', pounce: 'Pounce', flurry: 'Flurry', strike: 'Strike', bash: 'Shield bash', frenzy: 'Frenzy', slam: 'Slam', sweep: 'Sweep', leap: 'Leap', spray: 'Spray', spray5: 'Spray', crush: 'Crush', burrow: 'Burrow', cleave: 'Cleave', charge: 'Charge', quake: 'Quake', double: 'Double slam', stomp: 'Stomp', spin: 'Drill spin', discharge: 'Discharge' },
+  noteHit(src) {
+    let label = 'Hit', zone = null, from = src;
+    if (src instanceof Enemy) {
+      const id = src.atk ? src.atk.id : '', s = src.steps && src.steps[src.step];
+      label = `${src.d.name} · ${this.ATK_NAMES[id] || id || 'body'}`;
+      if (s && !s.special) zone = src.zoneFlash && G.time < src.zoneFlash.until + .1 ? src.zoneFlash.z : src.zoneOf(s);
+      else if (s && s.special === 'spin') zone = { kind: 'circle', cx: src.x, cy: src.y, R: src.r + 62 };
+    } else if (src && src.owner === 'e') { const e = src.src; label = e && e.d ? `${e.d.name} · ${e.d.boss ? 'Discharge shard' : 'Spit'}` : 'Projectile'; }
+    else if (src && src.delay !== undefined) { label = 'Falling rock'; zone = { kind: 'circle', cx: src.x, cy: src.y, R: src.r }; }
+    else if (src && src.max !== undefined) label = src.gaps ? 'Shockwave · stand in a gap' : 'Shockwave';
+    this.lastHit = { label, zone, x: from.x, y: from.y, t: 1.1 };
+  },
+  drawLastHit(g) {
+    const h = this.lastHit; if (!h || h.t <= 0) return; const p = this.player, a = Math.min(1, h.t / .5);
+    if (h.zone) { zonePath(g, h.zone); g.fillStyle = `rgba(255,60,40,${.22 * a})`; g.fill(); g.strokeStyle = `rgba(255,255,255,${.85 * a})`; g.lineWidth = 3; g.stroke(); }
+    const ang = Math.atan2(h.y - p.y, h.x - p.x); // a chevron on your edge, pointing at what hit you
+    if (Math.hypot(h.x - p.x, h.y - p.y) > 4) { g.save(); g.translate(p.x + Math.cos(ang) * 26, p.y + Math.sin(ang) * 26); g.rotate(ang); g.globalAlpha = a; g.fillStyle = '#ff5a4a'; g.beginPath(); g.moveTo(9, 0); g.lineTo(-4, -8); g.lineTo(-1, 0); g.lineTo(-4, 8); g.fill(); g.restore(); }
+    g.save(); g.globalAlpha = a; g.font = '600 12px "Chakra Petch",sans-serif'; g.textAlign = 'center'; const w = g.measureText(h.label).width + 14;
+    g.fillStyle = 'rgba(20,14,12,.78)'; g.fillRect(p.x - w / 2, p.y + 24, w, 18); g.fillStyle = '#ffb3a8'; g.fillText(h.label, p.x, p.y + 37); g.restore();
   },
 
   // ── shockwave rings always carry gaps you can stand in (the only way to survive one up close)
@@ -178,7 +217,7 @@ Object.assign(G, {
     for (const s of STATIONS) if (Math.hypot(p.x - T2P(s.x), p.y - T2P(s.y)) < 56) return { type: 'station', s, label: this.save.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station' };
     for (const k of PICKUPS) {
       if (k.kind === 'ammo' || (k.kind !== 'log' && this.save.taken[k.id])) continue;
-      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'log' ? 'Read: ' + LOGS[k.log].t : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : 'Take medical injector' };
+      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'log' ? 'Read: ' + LOGS[k.log].t : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : 'Take medical injector' };
     }
     return null;
   },
@@ -198,6 +237,7 @@ Object.assign(G, {
       else this.toast(`${WEAPONS[k.w].name} stored — change loadout at a Resonance Station`, 4);
       this.toast(WEAPONS[k.w].blurb, 5);
     } else if (k.kind === 'injector') { S.maxInj++; S.inj++; this.toast(`Medical injector found — you now carry ${S.maxInj}`, 3.5); }
+    else if (k.kind === 'vigor') { S.vigor = (S.vigor || 0) + 1; this.player.hp += PLAYER.vigorHp; this.toast(`Vigor graft — maximum health +${PLAYER.vigorHp}`, 3.5); }
     this.persist();
   },
   rest(st) {
@@ -267,10 +307,12 @@ Object.assign(G, {
       }
       this.echoes = this.echoes.filter(ec => ec.t > -.2);
       this.triggers();
+      if ((this.revealT -= dt) <= 0) { this.revealT = .2; this.reveal(p.x, p.y); }
     }
     for (const q of this.parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= Math.exp(-4 * dt); q.vy *= Math.exp(-4 * dt); q.life -= dt; }
     this.parts = this.parts.filter(q => q.life > 0);
     for (const r of this.rings) r.t += dt; this.rings = this.rings.filter(r => r.t < .45);
+    if (this.lastHit) this.lastHit.t -= rdt;
     for (const n of this.nums) { n.t += rdt; n.y -= rdt * 30; } this.nums = this.nums.filter(n => n.t < .9);
     for (const gh of this.ghosts) gh.t += rdt; this.ghosts = this.ghosts.filter(gh => gh.t < .25);
     for (const t of this.toasts) t.t += rdt; this.toasts = this.toasts.filter(t => t.t < t.dur);
@@ -408,18 +450,12 @@ Object.assign(G, {
       g.strokeStyle = `rgba(255,74,61,${.4 + .5 * k})`; g.lineWidth = 2; g.beginPath(); g.arc(h.x, h.y, h.r, 0, TAU); g.stroke();
       if (k > .55) { const fy = (1 - k) * 260; g.fillStyle = '#6e5246'; g.beginPath(); g.ellipse(h.x, h.y - fy, 12, 10, 0, 0, TAU); g.fill(); }
     }
-    for (const w of this.waves) {
-      g.strokeStyle = w.col; g.globalAlpha = .75; g.lineWidth = w.thick;
-      if (!w.gaps) { g.beginPath(); g.arc(w.x, w.y, w.r, 0, TAU); g.stroke(); }
-      else { const gs = w.gaps.slice().sort((a, b) => a - b); gs.forEach((a, i) => { const b = gs[(i + 1) % gs.length] + (i === gs.length - 1 ? TAU : 0); g.beginPath(); g.arc(w.x, w.y, w.r, a + this.GAP_W / 2, b - this.GAP_W / 2); g.stroke(); }); }
-      g.globalAlpha = 1;
-    }
     for (const r of this.rings) { g.strokeStyle = r.col; g.globalAlpha = 1 - r.t / .45; g.lineWidth = 3; g.beginPath(); g.arc(r.x, r.y, r.r * (.6 + r.t / .45 * .5), 0, TAU); g.stroke(); g.globalAlpha = 1; }
     if (this.decoy) { const d = this.decoy; g.save(); g.globalAlpha = .35 + .3 * Math.min(1, d.t * 2); g.strokeStyle = '#7ff7e4'; g.lineWidth = 2; g.fillStyle = 'rgba(127,247,228,.35)'; g.beginPath(); g.arc(d.x, d.y, 13, 0, TAU); g.fill(); g.stroke(); g.restore(); }
     for (const ec of this.echoes) { // the echo's thrust
       const a = ec.t > 0 ? .5 : .5 * (1 + ec.t / .2); g.save(); g.globalAlpha = clamp(a, 0, 1); g.translate(ec.x, ec.y); g.rotate(ec.face);
       g.fillStyle = 'rgba(127,247,228,.5)'; g.beginPath(); g.arc(0, 0, 12, 0, TAU); g.fill();
-      Player.prototype.drawWeapon(g, WEAPONS[ec.w], 0, ec.t > 0 ? -10 : Math.max(8, ec.reach - 50)); g.restore();
+      Player.prototype.drawWeapon(g, WEAPONS[ec.w], { ext: ec.t > 0 ? -7 : clamp(ec.reach - Player.BLADE[ec.w], 6, 28) }, true); g.restore();
     }
     for (const gh of this.ghosts) { g.fillStyle = `rgba(127,247,228,${.35 * (1 - gh.t / .25)})`; g.beginPath(); g.arc(gh.x, gh.y, 12, 0, TAU); g.fill(); }
     const ents = this.enemies.filter(e => vis(e, 120)); ents.push(p); ents.sort((a, b) => a.y - b.y);
@@ -437,6 +473,18 @@ Object.assign(G, {
     g.textAlign = 'center';
     for (const n of this.nums) { g.globalAlpha = 1 - n.t / .9; g.font = `700 ${n.txt.length > 4 ? 13 : 15}px "Chakra Petch",sans-serif`; g.fillStyle = 'rgba(0,0,0,.6)'; g.fillText(n.txt, n.x + 1, n.y + 1); g.fillStyle = n.col; g.fillText(n.txt, n.x, n.y); } g.globalAlpha = 1;
     this.drawDark(g, cx, cy, k);
+    // above the darkness: anything that can hurt you stays readable, even in the Deep Bore
+    g.setTransform(k, 0, 0, k, c.width / 2 - cx * k, c.height / 2 - cy * k);
+    for (const w of this.waves) {
+      g.strokeStyle = w.col; g.globalAlpha = .75; g.lineWidth = w.thick;
+      if (!w.gaps) { g.beginPath(); g.arc(w.x, w.y, w.r, 0, TAU); g.stroke(); }
+      else { const gs = w.gaps.slice().sort((a, b) => a - b); gs.forEach((a, i) => { const b = gs[(i + 1) % gs.length] + (i === gs.length - 1 ? TAU : 0); g.beginPath(); g.arc(w.x, w.y, w.r, a + this.GAP_W / 2, b - this.GAP_W / 2); g.stroke(); }); }
+      g.globalAlpha = 1;
+    }
+    for (const h of this.hazards) if (h.t >= 0) { g.strokeStyle = `rgba(255,90,74,${.5 + .5 * clamp(h.t / h.delay, 0, 1)})`; g.lineWidth = 2.5; g.beginPath(); g.arc(h.x, h.y, h.r, 0, TAU); g.stroke(); }
+    for (const e of this.enemies) if (vis(e, 300)) e.drawTeleTop(g);
+    if (this.decoy) { const d = this.decoy; g.strokeStyle = '#7ff7e4'; g.lineWidth = 1.5; g.beginPath(); g.arc(d.x, d.y, 13, 0, TAU); g.stroke(); }
+    this.drawLastHit(g);
     // vignette
     g.setTransform(1, 0, 0, 1, 0, 0);
     const vg = g.createRadialGradient(c.width / 2, c.height / 2, Math.min(c.width, c.height) * .35, c.width / 2, c.height / 2, Math.max(c.width, c.height) * .75);
@@ -447,12 +495,17 @@ Object.assign(G, {
     const p = this.player, a = p.atk; if (p.state !== 'attack' || !a) return;
     const W = p.weapon, T = p.t; if (T < a.w || T > a.w + a.a + .08) return;
     const k = clamp((T - a.w) / a.a, 0, 1), al = T > a.w + a.a ? .4 * (1 - (T - a.w - a.a) / .08) : .45;
-    g.save(); g.globalAlpha = al; g.fillStyle = W.col;
-    if (a.aoe) { const ox = p.x + Math.cos(p.face) * (a.offset || 0), oy = p.y + Math.sin(p.face) * (a.offset || 0); g.globalAlpha = al * .6; g.beginPath(); g.arc(ox, oy, a.radius * (.5 + .5 * k), 0, TAU); g.fill(); }
-    else {
-      const L = (a.reach + 6) * Math.min(1, .4 + k), h = a.width / 2;
+    g.save(); g.globalAlpha = al; g.fillStyle = W.col; g.strokeStyle = W.col;
+    if (a.aoe) { // impact: a crisp ring spreading from where the blow lands, not a flat disc over everything
+      const ox = p.x + Math.cos(p.face) * (a.offset || 0), oy = p.y + Math.sin(p.face) * (a.offset || 0), R = a.radius * (.55 + .45 * k);
+      g.globalAlpha = al * .25; g.beginPath(); g.arc(ox, oy, R, 0, TAU); g.fill();
+      g.globalAlpha = al * 1.6; g.lineWidth = 4; g.beginPath(); g.arc(ox, oy, R, 0, TAU); g.stroke();
+    } else { // thrust: a thin streak on the weapon's own line, ending at the point it reaches
+      const L = a.reach * Math.min(1, .45 + k), wd = 3.5 + a.width * .08;
       g.translate(p.x, p.y); g.rotate(p.face);
-      g.beginPath(); g.moveTo(10, -h * .55); g.lineTo(L - 8, -h * .3); g.lineTo(L + 4, 0); g.lineTo(L - 8, h * .3); g.lineTo(10, h * .55); g.closePath(); g.fill();
+      const gr = g.createLinearGradient(8, 0, L, 0); gr.addColorStop(0, 'rgba(255,255,255,0)'); gr.addColorStop(1, W.col); g.fillStyle = gr;
+      g.beginPath(); g.moveTo(8, -wd * .3); g.lineTo(L - 6, -wd); g.lineTo(L + 4, 0); g.lineTo(L - 6, wd); g.lineTo(8, wd * .3); g.closePath(); g.fill();
+      if (k < .5) { g.globalAlpha = al * 1.8 * (1 - k * 2); g.fillStyle = '#fff'; g.beginPath(); g.arc(L, 0, 4 + 4 * k, 0, TAU); g.fill(); }
     }
     g.restore();
   },
@@ -530,7 +583,8 @@ Object.assign(G, {
       else {
         const gr = g.createRadialGradient(x, y + b, 2, x, y + b, 34); gr.addColorStop(0, 'rgba(95,242,214,.55)'); gr.addColorStop(1, 'rgba(95,242,214,0)');
         g.fillStyle = gr; g.fillRect(x - 34, y - 34 + b, 68, 68);
-        if (k.kind === 'weapon') { g.save(); g.translate(x - 16, y + b); g.rotate(-.5); Player.prototype.drawWeapon(g, WEAPONS[k.w], 0, 0); g.restore(); }
+        if (k.kind === 'weapon') { g.save(); g.translate(x - 16, y + b); g.rotate(-.5); Player.prototype.drawWeapon(g, WEAPONS[k.w]); g.restore(); }
+        else if (k.kind === 'vigor') { g.fillStyle = '#e1d6c1'; g.fillRect(x - 4, y - 10 + b, 8, 18); g.fillStyle = '#e0503f'; g.fillRect(x - 4, y - 5 + b, 8, 9); g.fillStyle = '#ffb3a8'; g.fillRect(x - 1, y - 8 + b, 2, 14); }
         else { g.fillStyle = '#e1d6c1'; g.fillRect(x - 3, y - 10 + b, 6, 18); g.fillStyle = '#5ff2d6'; g.fillRect(x - 3, y - 4 + b, 6, 8); }
       }
     }
@@ -595,7 +649,17 @@ const HUD = {
     if (S.drop) { g.fillStyle = '#7ff7e4'; g.fillText(`${S.drop.amt} waiting where you fell`, W - 24, 74); }
     const rg = Gm.region && Gm.region.name, nl = Gm.gateLeft && rg ? Gm.gateLeft[rg] : null;
     if (nl) { g.textAlign = 'center'; g.font = F(600, 15); g.fillStyle = '#ffb26b'; g.fillText(`Clear the area to open the way on · ${nl} ${nl === 1 ? 'enemy' : 'enemies'} left`, W / 2, 30); }
-    g.fillStyle = 'rgba(239,230,214,.45)'; g.fillText('Esc  controls', W - 24, H - 20);
+    g.fillStyle = 'rgba(239,230,214,.45)'; g.fillText('M  map · Esc  controls', W - 24, H - 20);
+    // lost experience: an arrow at the screen edge points to it whenever it is out of view
+    if (S.drop && !Gm.dying) {
+      const sx = ((S.drop.x - Gm.cam.x) * Gm.scale + Gm.cw / 2) / u, sy = ((S.drop.y - Gm.cam.y) * Gm.scale + Gm.ch / 2) / u, m = 60;
+      if (sx < m || sy < m || sx > W - m || sy > H - m) {
+        const cx = W / 2, cy = H / 2, a = Math.atan2(sy - cy, sx - cx), k = Math.min((W / 2 - m) / Math.abs(Math.cos(a) || 1e-6), (H / 2 - m) / Math.abs(Math.sin(a) || 1e-6));
+        const ax = cx + Math.cos(a) * k, ay = cy + Math.sin(a) * k, dm = Math.round(Math.hypot(S.drop.x - p.x, S.drop.y - p.y) / TILE);
+        g.save(); g.translate(ax, ay); g.rotate(a); g.fillStyle = '#7ff7e4'; g.beginPath(); g.moveTo(14, 0); g.lineTo(-8, -9); g.lineTo(-4, 0); g.lineTo(-8, 9); g.fill(); g.restore();
+        g.textAlign = 'center'; g.font = F(600, 12); g.fillStyle = '#7ff7e4'; g.fillText(`${S.drop.amt} XP · ${dm}m`, ax - Math.cos(a) * 26, ay - Math.sin(a) * 26 + 4);
+      }
+    }
     // boss bar
     let B = Gm.bossActive && Gm.boss && !Gm.boss.dead ? Gm.boss : null;
     if (!B) B = Gm.enemies.find(e => e.d.mini && !e.dead && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 900) || null;
@@ -633,7 +697,7 @@ const HUD = {
 const UI = {
   KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed — no invulnerability)'], ['Click', 'Light thrust chain · on a broken enemy: finisher · during or right after a dodge: dodge-strike'], ['Right-click', 'Heavy · Hold: charge'],
     ['E', 'Fire Pulse Pistol'], ['F', 'Tap: finisher, or use a station or pickup, otherwise weapon special · Hold: injector'],
-    ['X', 'Swap weapon'], ['Tab', 'Lock on / cycle'], ['Esc', 'Pause']],
+    ['X', 'Swap weapon'], ['Tab', 'Lock on / cycle'], ['M', 'Map'], ['Esc', 'Pause']],
   $(id) { return document.getElementById(id); },
   init() {
     const keys = this.KEYS.map(([k, v]) => `<div><kbd>${k}</kbd><span>${v}</span></div>`).join('');
@@ -656,6 +720,8 @@ const UI = {
       if (!armed2) { armed2 = true; this.$('bRestart').textContent = 'Click again to erase progress'; return; }
       this.disarm(); G.wipe(); this.close(); G.start(null);
     };
+    G.onMapKey = () => { if (!G.running) return; if (this.cur === 'map') this.close(); else if (!G.uiOpen) this.map(); };
+    this.$('mapX').onclick = () => this.close();
     G.onPauseKey = () => {
       if (!G.running) return;
       if (G.uiOpen) { if (this.cur !== 'end') this.close(); }
@@ -681,6 +747,41 @@ const UI = {
     el.querySelectorAll('[data-perk]').forEach(b => b.onclick = () => { G.applyPerk(b.dataset.perk); this.skillTree(back); });
     this.$('treeX').onclick = () => back ? this.station(back) : this.close();
     if (this.cur !== 'perk') this.open('perk');
+  },
+  // Area map: what you've explored, stations, guardians, items and where your experience fell
+  map() {
+    const S = G.save, cv = this.$('mapC'), Wt = World.W, Ht = World.H, k = Math.max(3, Math.floor(Math.min((innerWidth - 120) / Wt, (innerHeight - 260) / Ht)));
+    const dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = Wt * k * dpr; cv.height = Ht * k * dpr; cv.style.width = Wt * k + 'px'; cv.style.height = Ht * k + 'px';
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#140e0d'; g.fillRect(0, 0, Wt * k, Ht * k);
+    const seen = (x, y) => x >= 0 && y >= 0 && x < Wt && y < Ht && G.seen[y * Wt + x];
+    for (let y = 0; y < Ht; y++) for (let x = 0; x < Wt; x++) {
+      if (!seen(x, y)) continue;
+      const v = World.get(x, y), i = y * Wt + x;
+      if (v === 6 && !S.cleared[AREA_GATES[World.gid[i]].region]) g.fillStyle = '#d9782f';
+      else if (v === 5 && !S.bossDead) g.fillStyle = '#8a929a';
+      else if (World.isFloorV(v)) { const P = FLOOR_PAL[World.f[i] || 2]; g.fillStyle = rgb(P[0] * .8, P[1] * .8, P[2] * .8); }
+      else if (v === 2) g.fillStyle = '#7a5638';
+      else if (v === 4) g.fillStyle = '#3d454d';
+      else continue;
+      g.fillRect(x * k, y * k, k + .5, k + .5);
+    }
+    const dot = (tx, ty, col, r, label, lcol) => {
+      const x = (tx + .5) * k, y = (ty + .5) * k; g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); g.strokeStyle = '#140e0d'; g.lineWidth = 2; g.stroke();
+      if (label) { g.font = '600 12px "Chakra Petch",sans-serif'; g.textAlign = 'center'; g.lineWidth = 3; g.strokeStyle = 'rgba(20,14,12,.9)'; g.strokeText(label, x, y - r - 5); g.fillStyle = lcol || col; g.fillText(label, x, y - r - 5); }
+    };
+    g.font = '700 14px "Chakra Petch",sans-serif'; g.textAlign = 'center';
+    for (const R of REGIONS) {
+      let any = false; for (let y = R.y0; y < R.y1 && !any; y++) for (let x = R.x0; x < R.x1; x++) if (seen(x, y)) { any = true; break; }
+      if (!any) continue; const x = (R.x0 + R.x1) / 2 * k, y = (R.y0 + R.y1) / 2 * k;
+      g.lineWidth = 4; g.strokeStyle = 'rgba(20,14,12,.8)'; g.strokeText(R.name, x, y); g.fillStyle = 'rgba(243,231,210,.85)'; g.fillText(R.name, x, y);
+    }
+    for (const k2 of PICKUPS) if (seen(k2.x, k2.y) && !S.taken[k2.id] && k2.kind !== 'log') dot(k2.x, k2.y, k2.kind === 'vigor' ? '#e0503f' : k2.kind === 'ammo' ? '#8ff7ff' : '#5ff2d6', 4);
+    for (const st of STATIONS) if (seen(st.x, st.y)) dot(st.x, st.y, S.stations[st.id] ? '#5ff2d6' : '#8a847a', 6, S.stations[st.id] ? st.name : 'Station (not attuned)');
+    for (const e of G.enemies) if ((e.d.mini || e.d.boss) && !e.dead && seen(Math.floor(e.home.x / TILE), Math.floor(e.home.y / TILE))) dot(e.home.x / TILE - .5, e.home.y / TILE - .5, '#d9483b', 7, e.d.name, '#ff8a7a');
+    if (S.drop) dot(S.drop.x / TILE - .5, S.drop.y / TILE - .5, '#c8fff4', 6, `${S.drop.amt} XP`, '#7ff7e4');
+    const p = G.player, px = p.x / TILE * k, py = p.y / TILE * k;
+    g.save(); g.translate(px, py); g.rotate(p.face); g.fillStyle = '#fff'; g.strokeStyle = '#140e0d'; g.lineWidth = 2; g.beginPath(); g.moveTo(9, 0); g.lineTo(-6, -6); g.lineTo(-3, 0); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke(); g.restore();
+    this.open('map');
   },
   reader(log) { this.$('rdT').textContent = log.t; this.$('rdB').textContent = log.b; this.open('reader'); },
   station(st) {
@@ -710,7 +811,7 @@ const UI = {
     const S = G.save, m = Math.floor(S.playTime / 60), s = Math.floor(S.playTime % 60);
     this.$('endBody').innerHTML = `<h1>The Frontier</h1><p class="sub">Vertical slice complete</p>
       <p>The Excavator Core hums in your pack. Beyond the blast door, the plateau drops toward the Verdant — elites and status effects wait there.</p>
-      <div class="stats"><div><b>${m}:${String(s).padStart(2, '0')}</b><span>time</span></div><div><b>${S.deaths}</b><span>deaths</span></div><div><b>${S.level}</b><span>level</span></div><div><b>${S.owned.length} / 3</b><span>weapons found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'injector' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'injector').length}</b><span>injectors found</span></div></div>
+      <div class="stats"><div><b>${m}:${String(s).padStart(2, '0')}</b><span>time</span></div><div><b>${S.deaths}</b><span>deaths</span></div><div><b>${S.level}</b><span>level</span></div><div><b>${S.owned.length} / 3</b><span>weapons found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'injector' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'injector').length}</b><span>injectors found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'vigor' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'vigor').length}</b><span>vigor grafts found</span></div></div>
       <div class="row"><button class="pri" id="endKeep">Keep exploring</button><button id="endNew">Start over</button></div>`;
     this.$('endKeep').onclick = () => { this.close(); const p = G.player; p.x = T2P(141); p.y = T2P(64); };
     this.$('endNew').onclick = () => { G.wipe(); this.close(); G.start(null); };

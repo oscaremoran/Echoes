@@ -1,6 +1,7 @@
 'use strict';
 // ── The player: movement, stamina, dodge, weapon chains, firearm, healing
 class Player {
+  static BLADE = { monoblade: 56, daggers: 28, hammer: 54 }; // drawn weapon length, so a thrust's reach and its picture agree
   constructor(x, y) {
     this.x = x; this.y = y; this.r = 12; this.vx = 0; this.vy = 0; this.face = -Math.PI / 2; this.aim = this.face;
     this.state = 'free'; this.t = 0; this.hp = this.maxHp; this.st = this.maxSt; this.res = 0;
@@ -9,7 +10,7 @@ class Player {
     this.fireCd = 0; this.slowT = 0; this.flash = 0;
     this.lock = null; this.dodgeDir = 0; this.walk = 0; this.activeFired = false; this.mv = { x: 0, y: 0, l: 0 }; this.closeCall = 0; this.isCounter = false; this.frenzyT = 0; this.shotHold = null;
   }
-  get maxHp() { return PLAYER.hp + G.save.lv.vit * PLAYER.hpPerVit; }
+  get maxHp() { return PLAYER.hp + G.save.lv.vit * PLAYER.hpPerVit + (G.save.vigor || 0) * PLAYER.vigorHp; }
   abCost() { return this.weapon.ability.cost; }
   get maxSt() { return PLAYER.st + G.save.lv.end * PLAYER.stPerEnd; }
   get strMul() { return 1 + G.save.lv.str * PLAYER.dmgPerStr; }
@@ -337,22 +338,26 @@ class Player {
   }
 
   // ── Drawing
-  swingAngle() {
-    if (this.state !== 'attack' || !this.atk) return 0;
-    const a = this.atk;
-    if (a.aoe) { if (this.t < a.w) return 3.6 - this.t / a.w * .6; if (this.t < a.w + a.a) return lerp(3, 0, (this.t - a.w) / a.a); return 0; }
-    return 0; // thrusts always point straight ahead
+  // How the weapon is held this frame. Thrusts: pulled back in the wind-up, driven out on the hit, eased back after.
+  // Overhead blows (aoe): lifted (foreshortened, seen from above) in the wind-up, then slammed down in front.
+  weaponPose() {
+    const a = this.atk, W = this.weapon, lead = this.comboIdx % 2;
+    if (this.state === 'finisher') return { ext: this.finExt(), len: 1, lead: 0 };
+    if (this.state !== 'attack' || !a) return { ext: 0, len: 1, lead };
+    const T = this.t, act = a.w + a.a;
+    if (a.aoe) {
+      if (T < a.w) { const k = T / a.w; return { ext: -4 * k, len: lerp(1, .38, k), lead }; }
+      if (T < act) { const k = Math.min(1, (T - a.w) / (a.a * .4)); return { ext: 6 * k, len: lerp(.38, 1.12, k), lead }; }
+      return { ext: lerp(6, 0, Math.min(1, (T - act) / a.r)), len: lerp(1.12, 1, Math.min(1, (T - act) / .15)), lead };
+    }
+    const out = clamp(a.reach - Player.BLADE[W.key], 6, 28);
+    if (T < a.w) return { ext: -7 * T / a.w, len: 1, lead };
+    if (T < act) return { ext: lerp(-7, out, Math.min(1, (T - a.w) / (a.a * .5))), len: 1, lead };
+    return { ext: lerp(out, 0, Math.min(1, (T - act) / a.r)), len: 1, lead };
   }
-  finExt() { return this.t < .32 ? -10 + 40 * this.t / .32 : lerp(30, 0, Math.min(1, (this.t - .32) / .4)); }
-  thrustExt() { // how far the weapon is pushed forward: drawn back in windup, extended on the hit, eased back in recovery
-    const a = this.atk; if (this.state !== 'attack' || !a || a.aoe) return 0;
-    const out = Math.max(8, a.reach - 50);
-    if (this.t < a.w) return -10 * this.t / a.w;
-    if (this.t < a.w + a.a) return lerp(-10, out, Math.min(1, (this.t - a.w) / (a.a * .5)));
-    return lerp(out, 0, Math.min(1, (this.t - a.w - a.a) / a.r));
-  }
+  finExt() { return this.t < .32 ? -8 + 30 * this.t / .32 : lerp(22, 0, Math.min(1, (this.t - .32) / .4)); }
   draw(g) {
-    const W = this.weapon, white = this.flash > 0, sw = this.swingAngle(), bob = Math.sin(this.walk) * 1.5;
+    const W = this.weapon, white = this.flash > 0, bob = Math.sin(this.walk) * 1.5;
     g.save(); g.translate(this.x, this.y);
     g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(0, 7, 14, 7, 0, 0, TAU); g.fill();
     if (this.state === 'dodge') g.scale(1.08, .9);
@@ -362,7 +367,7 @@ class Player {
     if (this.state === 'attack' && this.charge > 0) { g.fillStyle = `rgba(255,220,160,${.15 + .25 * this.charge / (this.atk.charge || 1)})`; g.beginPath(); g.arc(0, 0, 24, 0, TAU); g.fill(); }
     // legs
     g.fillStyle = '#3d3430'; g.fillRect(-4 + bob, -7, 8, 4); g.fillRect(-4 - bob, 3, 8, 4);
-    if (this.state === 'attack' || this.state === 'finisher') this.drawWeapon(g, W, sw, this.state === 'finisher' ? this.finExt() : this.thrustExt()); // weapon only exists while striking
+    if (this.state === 'attack' || this.state === 'finisher') this.drawWeapon(g, W, this.weaponPose(), true); // the weapon is out only while striking
     // cloak
     g.fillStyle = white ? '#fff' : '#e1d6c1';
     g.beginPath(); g.moveTo(9, 0); g.quadraticCurveTo(5, -14, -11, -11); g.lineTo(-15, -3); g.lineTo(-15, 3); g.lineTo(-11, 11); g.quadraticCurveTo(5, 14, 9, 0); g.fill();
@@ -379,15 +384,24 @@ class Player {
     if (this.closeCall > 0) { g.strokeStyle = `rgba(127,247,228,${.5 + .5 * Math.sin(G.time * 30)})`; g.lineWidth = 2.5; g.beginPath(); g.arc(this.x, this.y, 24, 0, TAU); g.stroke(); }
     if (this.state === 'heal') { g.strokeStyle = '#5ff2d6'; g.lineWidth = 3; g.beginPath(); g.arc(this.x, this.y, 20, -Math.PI / 2, -Math.PI / 2 + TAU * this.t / PLAYER.healTime); g.stroke(); }
   }
-  drawWeapon(g, W, sw, ext = 0) {
-    g.save(); g.rotate(sw); g.translate(ext, sw === 0 && ext ? -6 : 0);
+  // pose: from weaponPose(); arm: draw the arm(s) from the body to the grip, so the weapon never floats
+  drawWeapon(g, W, pose = {}, arm = false) {
+    const ext = pose.ext || 0, len = pose.len ?? 1;
+    const armTo = (y, x) => { if (!arm) return; g.strokeStyle = '#b9ab92'; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath(); g.moveTo(1, y * .6); g.lineTo(Math.max(3, x), y); g.stroke(); g.lineCap = 'butt'; };
+    g.save();
     if (W.key === 'monoblade') {
+      armTo(0, 8 + ext); g.translate(ext, 0);
       g.fillStyle = '#5b4a40'; g.fillRect(6, -2, 8, 4);
       g.fillStyle = W.col; g.beginPath(); g.moveTo(14, -2.2); g.lineTo(52, -1); g.lineTo(56, 0); g.lineTo(52, 1); g.lineTo(14, 2.2); g.fill();
       g.fillStyle = 'rgba(95,242,214,.7)'; g.fillRect(16, -.6, 30, 1.2);
-    } else if (W.key === 'daggers') {
-      for (const s of [-1, 1]) { g.save(); g.translate(4, s * 9); g.rotate(s * .25); g.fillStyle = '#4a3f52'; g.fillRect(2, -1.5, 6, 3); g.fillStyle = W.col; g.beginPath(); g.moveTo(8, -2); g.lineTo(26, 0); g.lineTo(8, 2); g.fill(); g.restore(); }
+    } else if (W.key === 'daggers') { // both point forward; the striking hand leads, the other stays cocked
+      for (const s of [-1, 1]) {
+        const leads = (s > 0) === (pose.lead === 1), e = leads ? ext : ext * .3 - 3, y = s * 5;
+        armTo(y, 6 + e); g.save(); g.translate(e, y);
+        g.fillStyle = '#4a3f52'; g.fillRect(3, -1.5, 6, 3); g.fillStyle = W.col; g.beginPath(); g.moveTo(9, -2); g.lineTo(28, 0); g.lineTo(9, 2); g.fill(); g.restore();
+      }
     } else {
+      armTo(0, 8 + ext * len); g.translate(ext, 0); g.scale(len, 1 + (1 - Math.min(1, len)) * .6); // foreshortened when lifted overhead
       g.fillStyle = '#5b4a40'; g.fillRect(6, -2, 42, 4);
       g.fillStyle = '#8b8f96'; g.fillRect(40, -12, 14, 24);
       g.fillStyle = '#d8842f'; g.fillRect(44, -12, 4, 24);
@@ -395,4 +409,5 @@ class Player {
     }
     g.restore();
   }
+
 }

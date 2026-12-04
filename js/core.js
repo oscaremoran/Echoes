@@ -25,16 +25,17 @@ const Input = {
   down: {}, buf: {}, mouse: { x: 0, y: 0, last: -99 },
   KEY: {
     KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-    Space: 'dodge', KeyE: 'fire', KeyF: 'f', KeyX: 'swap', Tab: 'lock', Escape: 'pause'
+    Space: 'dodge', KeyE: 'fire', KeyF: 'f', KeyX: 'swap', Tab: 'lock', KeyM: 'map', Escape: 'pause'
   },
   // One key, two actions: a quick tap does the first, holding past the threshold does the second
-  COMBO: { f: ['interact', 'heal', .35] }, // F: tap = finisher / use / weapon special, hold = injector
+  COMBO: { f: ['interact', 'heal', .25] }, // F: tap = finisher / use / weapon special, hold = injector
   held: {},
   press(a) { if (!this.down[a]) this.buf[a] = now(); this.down[a] = true; },
   init(cv) {
     addEventListener('keydown', e => {
       const a = this.KEY[e.code]; if (!a) return;
       if (a === 'pause') { e.preventDefault(); if (!e.repeat) G.onPauseKey && G.onPauseKey(); return; }
+      if (a === 'map') { if (!e.repeat) G.onMapKey && G.onMapKey(); return; }
       if (G.uiOpen) return; // menus keep Tab, Space and the arrow keys for buttons and sliders
       e.preventDefault();
       if (this.COMBO[a]) { if (!e.repeat && !this.held[a]) this.held[a] = { t: now(), fired: false }; return; }

@@ -122,12 +122,12 @@ class Enemy {
   updAttack(dt) {
     const s = this.steps[this.step], p = G.player, w = s.w * this.wmul(), T = this.t;
     if (T < w) {
-      const trk = s.red && T > w - .22 ? 0 : (s.track ?? 5);
+      const trk = (s.red || s.lockAim) && T > w - .22 ? 0 : (s.track ?? 5); // big attacks commit their aim just before landing
       const q = this.tgt(); this.face = turnTo(this.face, angTo(this, q), dt * trk);
       this.vx *= .85; this.vy *= .85;
       if (s.leap && T < w - .3) { const a = angTo(this, q), d = Math.min(dist(this, q), s.range); this.lx = this.x + Math.cos(a) * d; this.ly = this.y + Math.sin(a) * d; this.landed = false; }
     } else if (T < w + s.a) {
-      if (!this.fired) { this.fired = true; this.onActive(s); this.lsx = this.x; this.lsy = this.y; }
+      if (!this.fired) { this.fired = true; this.lsx = this.x; this.lsy = this.y; this.onActive(s); if (!s.proj && !s.summon && !s.rockfall) this.zoneFlash = { z: this.zoneOf(s), until: G.time + .3 }; }
       if (s.crash && this.bumped) { this.crashStun(s.crash); return; }
       if (s.leap) { const k = clamp((T - w) / s.a, 0, 1), tx = lerp(this.lsx, this.lx, k), ty = lerp(this.lsy, this.ly, k); this.vx = (tx - this.x) / Math.max(dt, .001); this.vy = (ty - this.y) / Math.max(dt, .001); this.hop = Math.sin(k * Math.PI); }
       else if (s.lunge) { const k = 1 - (T - w) / s.a; this.vx = Math.cos(this.face) * s.lunge * (.4 + .6 * k); this.vy = Math.sin(this.face) * s.lunge * (.4 + .6 * k); }
@@ -271,30 +271,41 @@ class Enemy {
   }
 
   // ── Drawing
-  drawTele(g) {
-    if (this.dead || this.state !== 'attack' || !this.steps) return;
+  // ── Red zones. zoneOf() is the attack's true hit area, built from the same numbers shapeHits() uses:
+  // a lunge sweeps its arc forward along the lunge, so the zone is the arc stretched along that path.
+  zoneOf(s) {
+    if (s.leap) return { kind: 'circle', cx: this.lx, cy: this.ly, R: s.radius };
+    if (s.shape === 'circle') return { kind: 'circle', cx: this.x + Math.cos(this.face) * (s.offset || 0), cy: this.y + Math.sin(this.face) * (s.offset || 0), R: s.radius };
+    const act = this.state === 'attack' && this.t >= s.w * this.wmul();
+    return { kind: 'sector', cx: act ? this.lsx : this.x, cy: act ? this.lsy : this.y, face: this.face, R: s.reach + this.r, h: Math.min(s.arc, TAU) / 2, T: s.lunge ? .7 * s.lunge * s.a : 0 };
+  }
+  teleStep() { // the attack step whose zone should be shown now, or null
+    if (this.dead || this.state !== 'attack' || !this.steps) return null;
     const s = this.steps[this.step], w = s.w * this.wmul();
-    if (this.t > w + s.a || s.proj || s.special || s.summon || s.rockfall) return;
-    const k = clamp(this.t / w, 0, 1), act = this.t >= w, col = '255,74,61';
-    if (s.leap) {
-      g.fillStyle = `rgba(${col},${.08 + .2 * k})`; g.beginPath(); g.arc(this.lx, this.ly, s.radius, 0, TAU); g.fill();
-      g.fillStyle = `rgba(${col},.18)`; g.beginPath(); g.arc(this.lx, this.ly, s.radius * Math.min(1, act ? 1 : k), 0, TAU); g.fill();
-      g.strokeStyle = `rgba(${col},${.4 + .5 * k})`; g.lineWidth = 2.5; g.beginPath(); g.arc(this.lx, this.ly, s.radius, 0, TAU); g.stroke();
-      if (s.wave) G.drawGapMarks(g, this.lx, this.ly, s.radius + 14, this.gaps, k);
-      return;
-    }
-    if (s.shape === 'circle') {
-      const cx = this.x + Math.cos(this.face) * (s.offset || 0), cy = this.y + Math.sin(this.face) * (s.offset || 0);
-      g.fillStyle = `rgba(${col},${act ? .35 : .06 + .1 * k})`; g.beginPath(); g.arc(cx, cy, s.radius, 0, TAU); g.fill();
-      g.fillStyle = `rgba(${col},.16)`; g.beginPath(); g.arc(cx, cy, s.radius * k, 0, TAU); g.fill();
-      g.strokeStyle = `rgba(${col},${.35 + .5 * k})`; g.lineWidth = 2; g.beginPath(); g.arc(cx, cy, s.radius, 0, TAU); g.stroke();
-      if (s.wave) G.drawGapMarks(g, cx, cy, s.radius + 14, this.gaps, k);
-    } else {
-      const R = s.reach + this.r + (s.lunge ? s.lunge * s.a * .6 : 0), h = Math.min(s.arc, TAU) / 2;
-      g.fillStyle = `rgba(${col},${act ? .3 : .05 + .14 * k})`;
-      g.beginPath(); g.moveTo(this.x, this.y); g.arc(this.x, this.y, R, this.face - h, this.face + h); g.closePath(); g.fill();
-      g.strokeStyle = `rgba(${col},${.25 + .45 * k})`; g.lineWidth = 1.5; g.stroke();
-    }
+    if (this.t > w + s.a || s.proj || s.special || s.summon || s.rockfall) return null;
+    return s;
+  }
+  // under the sprites: the fill, and an inner fill that grows to the edge as the wind-up runs out
+  drawTele(g) {
+    const s = this.teleStep(); if (!s) return;
+    const w = s.w * this.wmul(), k = clamp(this.t / w, 0, 1), act = this.t >= w, z = this.zoneOf(s);
+    g.fillStyle = `rgba(255,74,61,${act ? .3 : .07 + .08 * k})`; zonePath(g, z); g.fill();
+    if (!act) { g.fillStyle = 'rgba(255,74,61,.2)'; zonePath(g, z, k); g.fill(); }
+  }
+  // above the sprites and the darkness: the outline (dashed while it can still turn, solid once its aim is locked),
+  // a ghost of the enemy where a lunge or leap ends, and the flash of the hit itself
+  drawTeleTop(g) {
+    if (this.zoneFlash && G.time < this.zoneFlash.until) { const f = (this.zoneFlash.until - G.time) / .3; g.fillStyle = `rgba(255,220,200,${.28 * f})`; zonePath(g, this.zoneFlash.z); g.fill(); g.strokeStyle = `rgba(255,255,255,${.9 * f})`; g.lineWidth = 3; g.stroke(); }
+    const s = this.teleStep(); if (!s) return;
+    const w = s.w * this.wmul(), k = clamp(this.t / w, 0, 1), act = this.t >= w, z = this.zoneOf(s);
+    const locked = act || ((s.red || s.lockAim || s.leap) && this.t > w - .22) || !(s.track ?? 5);
+    zonePath(g, z);
+    if (locked) { g.strokeStyle = '#ff5a4a'; g.lineWidth = 3.5; g.stroke(); g.strokeStyle = 'rgba(255,235,225,.55)'; g.lineWidth = 1.2; g.stroke(); }
+    else { g.setLineDash([9, 7]); g.strokeStyle = `rgba(255,90,74,${.45 + .45 * k})`; g.lineWidth = 2; g.stroke(); g.setLineDash([]); }
+    if (s.wave) G.drawGapMarks(g, z.cx, z.cy, z.R + 14, this.gaps, k);
+    // where the attacker ends up: a lunge carries it to the far end of its zone, a leap lands in the circle
+    const far = s.leap ? { x: this.lx, y: this.ly } : z.kind === 'sector' && z.T > 30 ? { x: z.cx + Math.cos(z.face) * z.T, y: z.cy + Math.sin(z.face) * z.T } : null;
+    if (far && !act) { g.save(); g.globalAlpha = .22 + .2 * k; g.translate(far.x, far.y); g.rotate(this.face); this['draw_' + this.type](g, 0, false, null); g.restore(); }
   }
   drawOver(g) {
     if (this.dead) return;
@@ -339,7 +350,6 @@ class Enemy {
     const wind = s && this.t < w ? this.t / w : 0, act = s && this.t >= w && this.t < w + s.a;
     if (this.state === 'stagger' || this.state === 'broken' || this.state === 'crashed') g.rotate(Math.sin(G.time * 30) * .08);
     this['draw_' + this.type](g, wind, act, s);
-    if (s && this.t < w && w - this.t < .15) { g.fillStyle = 'rgba(255,74,61,.55)'; g.beginPath(); g.arc(0, 0, this.r * .9, 0, TAU); g.fill(); }
     g.restore();
   }
   draw_mother(g, wind, act) {
@@ -550,6 +560,17 @@ class Excavator extends Enemy {
     Sfx.play('roar');
   }
 
+  drawTeleTop(g) {
+    if (this.dormant) return;
+    const s = this.state === 'attack' && this.steps ? this.steps[this.step] : null;
+    if (!s || !s.special) return super.drawTeleTop(g);
+    const w = s.w * this.wmul(), k = clamp(this.t / w, 0, 1), locked = this.t > w - .3;
+    g.strokeStyle = locked ? '#ff5a4a' : `rgba(255,90,74,${.45 + .45 * k})`; g.lineWidth = locked ? 3.5 : 2; if (!locked) g.setLineDash([9, 7]);
+    if (s.special === 'charge' && this.t < w + s.a) { g.save(); g.translate(this.x, this.y); g.rotate(this.face); g.strokeRect(0, -this.r - 6, 760, (this.r + 6) * 2); g.restore(); }
+    else if (s.special === 'spin' && this.t < w + s.a) { g.beginPath(); g.arc(this.x, this.y, this.r + 62, 0, TAU); g.stroke(); }
+    else if (s.special === 'discharge' && this.t < w) G.drawGapMarks(g, this.x, this.y, 70 + 380 * k, this.gaps, k);
+    g.setLineDash([]);
+  }
   drawTele(g) {
     if (this.dead || this.dormant || this.state !== 'attack' || !this.steps) return;
     const s = this.steps[this.step], w = s.w * this.wmul(), k = clamp(this.t / w, 0, 1);
@@ -627,3 +648,16 @@ class Excavator extends Enemy {
   }
 }
 const pick = a => a[Math.floor(Math.random() * a.length)];
+// Trace a red zone. g: 2D context; z: from zoneOf(); k: 0..1 scales it from its origin (the wind-up's progress fill)
+function zonePath(g, z, k = 1) {
+  g.beginPath();
+  if (z.kind === 'circle') { g.arc(z.cx, z.cy, Math.max(.1, z.R * k), 0, TAU); return; }
+  const R = Math.max(.1, z.R * k), T = z.T * k, f = z.face, h = z.h, fx = Math.cos(f), fy = Math.sin(f);
+  g.moveTo(z.cx, z.cy);
+  if (T < 1) { g.arc(z.cx, z.cy, R, f - h, f + h); g.closePath(); return; }
+  const ex = z.cx + fx * T, ey = z.cy + fy * T;
+  g.lineTo(z.cx + Math.cos(f - h) * R, z.cy + Math.sin(f - h) * R);
+  g.arc(ex, ey, R, f - h, f + h);
+  g.lineTo(z.cx + Math.cos(f + h) * R, z.cy + Math.sin(f + h) * R);
+  g.closePath();
+}

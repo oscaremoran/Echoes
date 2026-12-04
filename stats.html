@@ -238,7 +238,7 @@ const chain = w => { let t = 0, dmg = 0; w.light.forEach((a, i) => { dmg += a.dm
     REGIONS.map(r => { const c = by[r.name] || {}, tot = types.reduce((s, t) => s + (c[t] || 0), 0), st = STATIONS.find(s => regionOf(s.x, s.y) === r.name);
       return `<tr><td>${esc(r.name)}</td>${td(pct(r.dark), 1)}${types.map(t => td(c[t] || '', 1)).join('')}${td(tot, 1)}<td>${st ? esc(st.name) : ''}</td></tr>`; }));
   table('gateT', [['Gate'], ['Opens when this area is cleared'], ['Enemies to kill', 'n'], ['Tile', 'n']], AREA_GATES.map(gt => { const c = by[gt.region] || {}, n = types.reduce((s, t) => s + (c[t] || 0), 0), at = gt.row ? `${gt.row.x0}–${gt.row.x1}, ${gt.row.y}` : `${gt.col.x}, ${gt.col.y0}–${gt.col.y1}`; return `<tr><td>The way ${esc(gt.label)}</td><td>${esc(gt.region)}</td>${td(n, 1)}${td(at, 1)}</tr>`; }));
-  const rows = [...STATIONS.map(s => ['Resonance Station', s.name, s.x, s.y]), ...PICKUPS.map(p => [p.kind === 'weapon' ? 'Weapon' : p.kind === 'log' ? 'Note' : p.kind === 'ammo' ? 'Ammunition' : 'Injector upgrade',
+  const rows = [...STATIONS.map(s => ['Resonance Station', s.name, s.x, s.y]), ...PICKUPS.map(p => [p.kind === 'weapon' ? 'Weapon' : p.kind === 'log' ? 'Note' : p.kind === 'ammo' ? 'Ammunition' : p.kind === 'vigor' ? 'Vigor graft (+' + PLAYER.vigorHp + ' max health)' : 'Injector upgrade',
     p.kind === 'weapon' ? WEAPONS[p.w].name : p.kind === 'log' ? LOGS[p.log].t : p.kind === 'ammo' ? `+${p.n} rounds` : '+1 injector', p.x, p.y])];
   table('pickT', [['Kind'], ['What'], ['Area'], ['Tile', 'n']], rows.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(regionOf(r[2], r[3]))}</td>${td(r[2] + ', ' + r[3], 1)}</tr>`));
 }

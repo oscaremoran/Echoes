@@ -54,6 +54,7 @@ button:disabled{opacity:.38;cursor:default}
 .tree{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:18px;margin-top:8px}
 .branch{display:flex;flex-direction:column}.branch h3{margin:8px 0 0}.branch>p{margin:0 0 10px}
 .branch .perk{width:100%;min-height:104px}
+#mapC{display:block;cursor:default;max-width:100%;border:1px solid var(--line);border-radius:4px;margin:6px auto 0}
 .link{display:block;width:2px;height:12px;margin:0 auto;background:var(--line)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px;margin:18px 0 24px}
 .stats div{border-top:2px solid var(--dust);padding-top:8px}.stats b{display:block;font-size:26px}.stats span{color:#b5a796;font-size:14px}
@@ -86,6 +87,13 @@ button:disabled{opacity:.38;cursor:default}
 </div></div>
 
 <div id="perk" class="ov"><div class="panel" id="perkBody" style="max-width:920px"></div></div>
+
+<div id="map" class="ov"><div class="panel" style="max-width:none;width:auto">
+  <h2>The Frontier</h2>
+  <p class="muted">Only ground you’ve walked is drawn. <span style="color:#5ff2d6">●</span> station or injector · <span style="color:#e0503f">●</span> vigor graft · <span style="color:#8ff7ff">●</span> ammunition · <span style="color:#d9483b">●</span> guardian · <span style="color:#d9782f">■</span> sealed gate · <span style="color:#c8fff4">●</span> your lost experience</p>
+  <canvas id="mapC" aria-label="Map of the explored Frontier"></canvas>
+  <div class="row end"><button class="pri" id="mapX">Close (M)</button></div>
+</div></div>
 
 <div id="end" class="ov"><div class="panel" id="endBody"></div></div>
 
