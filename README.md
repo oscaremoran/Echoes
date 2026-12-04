@@ -27,6 +27,7 @@ No build step and no dependencies. Open `index.html` in a browser, or serve the 
 | `js/player.js` | Player movement and combat |
 | `js/enemies.js` | Enemy AI, mini-bosses and the Excavator |
 | `js/game.js` | Game loop, combat resolution, HUD, menus, saving |
+| `js/story.js` | Story logic: reading logs, Kestrel's relay terminal (the coil lead), the log archive and the ending. The story text itself is in `js/data.js` (LOGS, RELAY_TEXT, ENDING) |
 | `js/music.js` | Procedural soundtrack |
 | `js/difficulty.js` | Latest difficulty-bot results (shown on the stats page) |
 | `tools/difficulty/` | Headless difficulty bot — `sh tools/difficulty/run.sh` (macOS) |

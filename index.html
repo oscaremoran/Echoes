@@ -55,6 +55,9 @@ button:disabled{opacity:.38;cursor:default}
 .branch{display:flex;flex-direction:column}.branch h3{margin:8px 0 0}.branch>p{margin:0 0 10px}
 .branch .perk{width:100%;min-height:104px}
 #mapC{display:block;cursor:default;max-width:100%;border:1px solid var(--line);border-radius:4px;margin:6px auto 0}
+.radio{font-family:ui-monospace,Menlo,monospace;font-size:15px;line-height:1.6;color:#cfe9e4;background:#12100f;border-left:3px solid var(--teal);padding:12px 16px;white-space:pre-line;max-width:none}
+.radio.human{font-family:'Chakra Petch',sans-serif;font-size:17px;color:var(--ink);border-left-color:var(--dust)}
+.radio.static{color:#8ff7ff}
 .link{display:block;width:2px;height:12px;margin:0 auto;background:var(--line)}
 .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px;margin:18px 0 24px}
 .stats div{border-top:2px solid var(--dust);padding-top:8px}.stats b{display:block;font-size:26px}.stats span{color:#b5a796;font-size:14px}
@@ -75,22 +78,29 @@ button:disabled{opacity:.38;cursor:default}
 
 <div id="station" class="ov"><div class="panel" id="stBody"></div></div>
 
-<div id="reader" class="ov"><div class="panel"><h2 id="rdT"></h2><p id="rdB"></p><div class="row end"><button class="pri" id="rdX">Close</button></div></div></div>
+<div id="reader" class="ov"><div class="panel"><h2 id="rdT"></h2><p class="sub" id="rdS" style="margin-top:0"></p><p id="rdB" class="radio"></p><div class="row end"><button class="pri" id="rdX">Close</button></div></div></div>
 
 <div id="pause" class="ov"><div class="panel">
   <h2>Paused</h2>
   <p class="muted">Red ground shows where an attack will land — dodge out of it; dodging gives no invulnerability. Shockwave rings have gaps: stand in one. Gates open once an area is cleared. Break an enemy’s poise, then press F for a finisher.</p>
   <div class="keys"></div>
   <label class="vol" for="musicVol"><span>Music volume</span><input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.6"></label>
+  <div id="leads"></div>
   <div class="row"><button class="pri" id="bResume">Resume</button><button id="bRestart">Start over</button></div>
   <p class="note"><a href="stats.html" style="color:var(--teal)">Internal stats and balance data</a></p>
 </div></div>
 
 <div id="perk" class="ov"><div class="panel" id="perkBody" style="max-width:920px"></div></div>
 
+<div id="talk" class="ov"><div class="panel">
+  <h2 id="tkT"></h2><p class="sub" id="tkR" style="margin-top:0"></p>
+  <p id="tkB" class="radio" aria-live="polite" style="min-height:5.5em"></p>
+  <div class="row end"><button class="pri" id="tkN">Continue</button></div>
+</div></div>
+
 <div id="map" class="ov"><div class="panel" style="max-width:none;width:auto">
   <h2>The Frontier</h2>
-  <p class="muted">Only ground you’ve walked is drawn. <span style="color:#5ff2d6">●</span> station or injector · <span style="color:#e0503f">●</span> vigor graft · <span style="color:#8ff7ff">●</span> ammunition · <span style="color:#d9483b">●</span> guardian · <span style="color:#d9782f">■</span> sealed gate · <span style="color:#c8fff4">●</span> your lost experience</p>
+  <p class="muted">Only ground you’ve walked is drawn. <span style="color:#5ff2d6">●</span> station or injector · <span style="color:#e0503f">●</span> vigor graft · <span style="color:#8ff7ff">●</span> ammunition · <span style="color:#c87533">●</span> relay coil · <span style="color:#ffd27a">●</span> unread log · <span style="color:#f3e7d2">●</span> relay terminal · <span style="color:#d9483b">●</span> guardian · <span style="color:#d9782f">■</span> sealed gate · <span style="color:#c8fff4">●</span> your lost experience</p>
   <canvas id="mapC" aria-label="Map of the explored Frontier"></canvas>
   <div class="row end"><button class="pri" id="mapX">Close (M)</button></div>
 </div></div>
@@ -104,5 +114,6 @@ button:disabled{opacity:.38;cursor:default}
 <script src="js/player.js"></script>
 <script src="js/enemies.js"></script>
 <script src="js/game.js"></script>
+<script src="js/story.js"></script>
 </body>
 </html>

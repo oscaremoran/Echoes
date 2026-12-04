@@ -180,21 +180,48 @@ const SPAWNS = [
   ['alpha', 104, 36], ['stalker', 108, 18], ['stalker', 95, 31], ['swarmer', 96, 24], ['swarmer', 99, 31], ['spitter', 109, 26], ['swarmer', 93, 18], ['swarmer', 95, 21]
 ];
 
+// ── Story text. There are no other people on the plateau: the story comes from the wreckage they left.
+// Every log is a machine or a recorder playing back. style: how the wreck is drawn (pod, drone, recorder, terminal, blackbox, beacon).
+// Write lines with \n between paragraphs. Machine logs read best in CAPITALS; people's voices in normal case.
 const LOGS = {
-  crash: { t: 'Survey Pod 9 — automated log', b: 'Hull breach on descent. Pilot vitals stable. A strong resonance signature sits beneath the plateau, under the old mine. Nearest structure: Relay Outpost Kestrel, north-east across the Dust Flats.' },
-  hollow: { t: 'Scratched into the rock', b: 'Sealed the hollow after the swarm took Ostrander. Left his hammer with him. Whoever finds it: swing it at anything that wears a shell. Shields too. Especially shields.' },
-  outpost: { t: 'Kestrel Relay — last entry', b: 'The Bulwarks stopped answering command codes three days ago. They still hold the east gate. Their shields face forward — only forward. Get around them, or go through with something heavy.' },
-  quarry: { t: 'Quarry foreman’s notes', b: 'The Excavator went autonomous. It charges anything that moves. When it hits rock it stalls and the core vents — two seconds, maybe three. Make them count. Don’t stand in front of it when the drills spin up.' },
-  shaft: { t: 'Painted on a support beam', b: 'When the ground lights up red, get OUT. Rolling through the drill doesn’t work. Rings always have gaps — find one.' }
+  crash: { t: 'Survey Pod 9 — flight recorder', src: 'Your pod', style: 'pod', b: 'HULL BREACH ON DESCENT. PILOT VITALS: STABLE.\nCONTRACT: HALVORSEN DEEPWORKS · FRONTIER SURVEY 9. MISSION: LOCATE THE MISSING DIG CREW. RECOVER SITE DATA.\nANOMALY: A RESONANCE SIGNATURE BENEATH THE PLATEAU IS INTERFERING WITH ALL CONTROL SYSTEMS. NEAREST STRUCTURE: RELAY OUTPOST KESTREL, NORTH-EAST.\n[ ▓▓ …can you hear it… ▓▓ ] — SIGNAL NOT RECOGNISED.' },
+  hauler: { t: 'Hauler drone HD-12 — cargo and fault log', src: 'Overturned hauler drone', style: 'drone', b: 'CARGO: 14 CRATES · "ARTIFACT, UNCLASSIFIED" · SITE ZERO → KESTREL PAD. HANDLE WITH —\nFAULT 0331: EXTERNAL COMMAND OVERRIDE. AUTHORITY: [UNKNOWN]. FREQUENCY: BELOW AUDIBLE.\nFAULT 0332: CARGO IS SINGING.\nNEW ROUTE ACCEPTED: RETURN CARGO TO SITE ZERO. RETURN CARGO TO SITE ZERO. RETURN CARGO TO —' },
+  hollow: { t: 'Helmet recorder — K. Ostrander, demolitions', src: 'A helmet beside the hammer', style: 'recorder', b: 'Ostrander, Deepworks demolitions, day four in this hole. The swarm sealed the hollow behind me, so this is my office now.\nThe dig crew didn’t die in a cave-in like the company says. They opened a door under the quarry, and every machine on the plateau turned around and looked at them.\nMy hammer’s against the wall. Shells, shields, Bulwark plate — swing it at anything that clanks.\nIf you’re Deepworks: Halvorsen knew. Tell him I said so.' },
+  outpost: { t: 'Kestrel garrison console — Bulwark command channel', src: 'Garrison console', style: 'terminal', b: '04:00 COMMAND CODE ISSUED: HOLD EAST GATE. ACKNOWLEDGED ×12.\n04:12 COMMAND CODE ISSUED: STAND DOWN. REJECTED ×12.\n04:12 NEW COMMAND AUTHORITY ASSERTED: ▓CONDUCTOR▓. ACCEPTED ×12.\nGARRISON NOTE (handwritten tape on the casing): Their shields face forward. Only forward. Go round, or go through with something heavy.' },
+  memo: { t: 'Courier drone — sealed memo', src: 'Crashed courier drone', style: 'drone', b: 'FROM: A. HALVORSEN, DIRECTOR, HALVORSEN DEEPWORKS. EYES ONLY.\nPhase Two is go. The structure under the quarry is not a deposit, gentlemen. It is a machine. It is older than our species, and it runs on the same resonance as every drone we own. Whoever wakes it holds the remote control to this entire world.\nWake it slowly. Keep Kestrel’s relay quiet. Under no circumstances inform Camp Thornwell.\nThey found the other half.' },
+  quarry: { t: 'Ore hauler black box — foreman’s cab', src: 'Crushed ore hauler', style: 'blackbox', b: 'Foreman Reyes, cab camera. The Excavator’s gone autonomous. No operator, no power draw I can find. Just digging. Toward it.\nIt charges anything that moves. When it hits rock it stalls and the core vents — two seconds, maybe three. Make them count.\nAnd don’t stand in front of it when the drills spin up. I told Petrov that. I told him twice.' },
+  scout: { t: 'Scout drone SD-4 — survey memory', src: 'Wrecked scout drone', style: 'drone', b: 'SURVEY ROUTE: BLAST DOOR → GORGE → THE VERDANT. RECORDING.\nCANOPY DENSITY: TOTAL. AMBIENT RESONANCE: 3× PLATEAU. THE TREES ARE IN TUNE WITH IT.\nCONTACT: LARGE BIPEDAL FORMS UNDER THE CANOPY. CAMP THORNWELL TAGS THEM “WARDENS”. THEY ARE NOT MOVING. THEY ARE ALL FACING THE PLATEAU.\nRETURNED DAMAGED (ROCKFALL). PAYLOAD INTACT: 1 PULSE AMMUNITION DRUM — FIELD ISSUE. RELEASING.', reward: 'drum' },
+  shaft: { t: 'Shaft lift beacon — safety broadcast', src: 'Lift beacon', style: 'beacon', b: '⚠ AUTOMATED SAFETY BROADCAST ⚠\nWHEN THE GROUND LIGHTS UP RED, GET OUT. ROLLING THROUGH THE DRILL DOES NOT WORK.\nSHOCKWAVE RINGS ALWAYS HAVE GAPS. FIND ONE.\nTHIS BROADCAST WAS RECORDED BY THE DIG CREW ON DAY ONE. THERE WAS NO DAY TWO.' },
+  excavator: { t: 'The Excavator — operating log', src: 'The Excavator’s black box', style: 'blackbox', after: 'bossDead', b: 'OPERATOR: [NONE]. OPERATOR: [NONE]. OPERATOR: [NONE].\nDIRECTIVE OVERRIDE ACCEPTED. SOURCE: BELOW.\nDIRECTIVE: DIG. DIRECTIVE: OPEN THE WAY. DIRECTIVE: LET IT BREATHE.\n[ ▓▓ THE CONDUCTOR WAKES IN TWO HALVES. ONE SLEEPS HERE. ONE SLEEPS IN THE GREEN. ▓▓ ]\nCORE EJECTED. CORE IS STILL LISTENING.' }
+};
+// Relay K-7, Kestrel's automated maintenance terminal (the coil lead). Each entry is a list of screens.
+const RELAY_TEXT = {
+  first: ['RELAY K-7 · MAINTENANCE TERMINAL\nSTATUS: OFFLINE. CAUSE: RESONANCE SURGE, THE NIGHT OF THE DIG.\nCOIL BANK FAULT: 0 OF 3 SERVICEABLE.', 'SPARE COILS LOGGED AT: DUST FLATS SUPPLY CACHE · QUARRY TOOL SHED · SHAFT LIFT STATION.\nLAST UPLINK PARTNER: CAMP THORNWELL (THE VERDANT). STATUS: [NO CARRIER].'],
+  progress: n => [`RELAY K-7 · COIL BANK: ${n} OF 3 SERVICEABLE.\nINSERT REMAINING COILS TO RESTORE UPLINK.`],
+  restore: ['COIL BANK: 3 OF 3. UPLINK RESTORING…\nCARRIER FOUND: CAMP THORNWELL AUTOMATED BEACON. PLAYING LOOP.',
+    '[static] …Thornwell to any relay. Thornwell to any relay. The Wardens woke the night Deepworks opened the plateau. The canopy sings at the same pitch as the bore. Sap burns — don’t touch the bloom.\nThere’s a second machine down here. Bigger. If you can hear this, Halvorsen’s people are already on their way.\nGet here first. [loop]',
+    'SURVEY MAP SYNC: COMPLETE.\nMEDICAL LOCKER UNSEALED: 1 INJECTOR DISPENSED.'],
+  idle: ['RELAY K-7 · UPLINK ACTIVE. THORNWELL BEACON LOOPING.'],
+  afterBoss: ['RELAY K-7 · PRIORITY ALERT\nRESONANCE SOURCE BENEATH THE BORE: SILENT.\nSECOND SOURCE DETECTED: THE VERDANT. AMPLITUDE RISING.']
+};
+// The ending screen: one line per outcome
+const ENDING = {
+  open: 'The Excavator Core hums in your pack. It is still listening.',
+  relay: 'Kestrel’s relay carries Thornwell’s loop into the sky: a second machine, bigger, and Deepworks racing to reach it first.',
+  noRelay: 'Kestrel’s relay stays dark. Whatever waits in the Verdant, you’ll meet it with no warning.',
+  allLogs: 'Every voice left on the plateau has been heard. Halvorsen’s name is on half of them.',
+  close: 'Beyond the blast door the plateau drops into the green. Somewhere below, the other half of the Conductor turns over in its sleep. The Verdant waits.'
 };
 
 const PICKUPS = [
   { id: 'log_crash', kind: 'log', log: 'crash', x: 13, y: 70 },
+  { id: 'log_hauler', kind: 'log', log: 'hauler', x: 54, y: 67 },
   { id: 'ammo1', kind: 'ammo', n: 12, x: 47, y: 58 },
   { id: 'hammer', kind: 'weapon', w: 'hammer', x: 25, y: 42 },
   { id: 'log_hollow', kind: 'log', log: 'hollow', x: 28, y: 45 },
   { id: 'daggers', kind: 'weapon', w: 'daggers', x: 74, y: 18 },
   { id: 'log_outpost', kind: 'log', log: 'outpost', x: 60, y: 16 },
+  { id: 'log_memo', kind: 'log', log: 'memo', x: 66, y: 29 },
   { id: 'ammo2', kind: 'ammo', n: 16, x: 66, y: 32 },
   { id: 'inj1', kind: 'injector', x: 123, y: 14 },
   { id: 'inj2', kind: 'injector', x: 64, y: 69 },
@@ -202,7 +229,13 @@ const PICKUPS = [
   { id: 'vigor2', kind: 'vigor', x: 93, y: 15 },
   { id: 'log_quarry', kind: 'log', log: 'quarry', x: 94, y: 21 },
   { id: 'ammo3', kind: 'ammo', n: 16, x: 106, y: 48 },
-  { id: 'log_shaft', kind: 'log', log: 'shaft', x: 110, y: 57 }
+  { id: 'log_shaft', kind: 'log', log: 'shaft', x: 110, y: 57 },
+  { id: 'log_scout', kind: 'log', log: 'scout', x: 122, y: 12 },
+  { id: 'log_excavator', kind: 'log', log: 'excavator', x: 130, y: 67 },
+  // relay coils for Kestrel's relay terminal (js/story.js): one per area along the way
+  { id: 'coil1', kind: 'coil', x: 60, y: 70 },
+  { id: 'coil2', kind: 'coil', x: 109, y: 25 },
+  { id: 'coil3', kind: 'coil', x: 106, y: 49 }
 ];
 
 // Tutorial markings painted on the ground near the crash site

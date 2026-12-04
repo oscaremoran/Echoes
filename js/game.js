@@ -4,7 +4,7 @@ const SAVE_KEY = 'echoes-frontier-v1';
 const T2P = (t) => (t + .5) * TILE;
 function freshSave() {
   return { xp: 0, level: 1, lv: { vit: 0, end: 0, str: 0 }, owned: ['monoblade'], slots: ['monoblade', null], active: 0, maxInj: PLAYER.injectors, inj: PLAYER.injectors, ammo: 16,
-    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, sp: 0, vigor: 0, seen: '', stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
+    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, sp: 0, vigor: 0, seen: '', q: {}, ammoBonus: 0, stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
 }
 const regionAt = (tx, ty) => REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1) || null;
 // Resonance Stations are safe ground: nothing spawns near them and enemies won't follow you onto them
@@ -40,7 +40,7 @@ Object.assign(G, {
     try {
       const s = JSON.parse(localStorage.getItem(SAVE_KEY));
       if (s && s.lv) {
-        const f = freshSave(), o = Object.assign(f, s, { cleared: s.cleared || {}, minis: s.minis || {}, perks: s.perks || {} });
+        const f = freshSave(), o = Object.assign(f, s, { cleared: s.cleared || {}, minis: s.minis || {}, perks: s.perks || {}, q: s.q || {} });
         let refund = 0; for (const k in o.perks) if (!PERKS.some(p => p.id === k)) { delete o.perks[k]; refund++; } // retired skills give their point back
         // saves from before the skill tree: one point per guardian and the Excavator, minus skills already taken
         if (s.sp === undefined) o.sp = Math.max(0, Object.keys(o.minis).length + (o.bossDead ? 1 : 0) - Object.keys(o.perks).length);
@@ -105,7 +105,7 @@ Object.assign(G, {
   toastOnce(key, msg) { if (this.once[key]) return; this.once[key] = true; this.toast(msg, 3.6); },
   addXp(n) { this.save.xp += n; },
   perk(id) { return !!(this.save && this.save.perks[id]); },
-  ammoMax() { return PISTOL.max; },
+  ammoMax() { return PISTOL.max + (this.save.ammoBonus || 0); },
   // Afterimage: a dodge leaves an echo of you; some nearby enemies go for it instead
   spawnDecoy(p) {
     const d = this.decoy = { x: p.x, y: p.y, r: p.r, face: p.face, t: 1 };
@@ -214,23 +214,26 @@ Object.assign(G, {
   nearInteract() {
     const p = this.player;
     const fe = this.finisherTarget(); if (fe) return { type: 'fin', e: fe, label: 'Finisher' };
+    if (Story.near(p)) return { type: 'terminal', label: 'Use Relay K-7 terminal' };
     for (const s of STATIONS) if (Math.hypot(p.x - T2P(s.x), p.y - T2P(s.y)) < 56) return { type: 'station', s, label: this.save.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station' };
     for (const k of PICKUPS) {
-      if (k.kind === 'ammo' || (k.kind !== 'log' && this.save.taken[k.id])) continue;
-      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'log' ? 'Read: ' + LOGS[k.log].t : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : 'Take medical injector' };
+      if (k.kind === 'ammo' || (k.kind !== 'log' && this.save.taken[k.id]) || !Story.avail(k)) continue;
+      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'log' ? 'Read: ' + LOGS[k.log].t : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : k.kind === 'coil' ? 'Take relay coil' : 'Take medical injector' };
     }
     return null;
   },
   interact() { // F: finisher if something is broken, else use what's here, else the weapon special
     const it = this.nearInteract(); if (!it) { this.player.tryAbility(); return; }
     if (it.type === 'fin') this.player.startFinisher(it.e);
+    else if (it.type === 'terminal') Story.useTerminal();
     else if (it.type === 'station') this.rest(it.s);
     else this.takePickup(it.k);
   },
   takePickup(k) {
     const S = this.save;
-    if (k.kind === 'log') { UI.reader(LOGS[k.log]); return; }
+    if (k.kind === 'log') { Story.readLog(k); return; }
     S.taken[k.id] = true; Sfx.play('pickup'); this.burst(T2P(k.x), T2P(k.y), 16, '#5ff2d6', 140, 2, .6);
+    Story.onPickup(k);
     if (k.kind === 'weapon') {
       S.owned.push(k.w);
       if (!S.slots[1]) { S.slots[1] = k.w; this.toast(`${WEAPONS[k.w].name} equipped in your second slot — press X to swap`, 4); }
@@ -544,7 +547,7 @@ Object.assign(G, {
     for (const s of SIGNS) { const x = T2P(s.x), y = T2P(s.y); if (!vis({ x, y }, 300)) continue; const w = g.measureText(s.t).width + 18; g.fillStyle = 'rgba(28,20,18,.55)'; g.fillRect(x - w / 2, y - 12, w, 22); g.fillStyle = 'rgba(255,238,210,.85)'; g.fillText(s.t, x, y + 4); }
   },
   drawProps(g, vis) {
-    const S = this.save, t = this.time;
+    const S = this.save, t = this.time, p = this.player;
     // crash pod
     const px = T2P(11), py = T2P(73);
     if (vis({ x: px, y: py }, 200)) {
@@ -573,23 +576,42 @@ Object.assign(G, {
       g.beginPath(); g.ellipse(x, y - 34 + Math.sin(t * 2) * 3, 13, 5, 0, 0, TAU); g.stroke();
       if (cur) { g.fillStyle = '#c8fff4'; g.beginPath(); g.arc(x, y - 34 + Math.sin(t * 2) * 3, 3, 0, TAU); g.fill(); }
     }
-    // pickups
+    // pickups: every item floats above its shadow inside a pulsing halo in its own colour, brighter when you're in reach
+    const near = this.nearInteract(), pk = near && near.type === 'pickup' ? near.k : null;
     for (const k of PICKUPS) {
-      if (k.kind !== 'log' && S.taken[k.id]) continue;
-      const x = T2P(k.x), y = T2P(k.y); if (!vis({ x, y })) continue;
-      const b = Math.sin(t * 3 + k.x) * 2;
-      if (k.kind === 'log') { g.fillStyle = '#3d3632'; g.fillRect(x - 9, y - 7 + b, 18, 13); g.fillStyle = '#e8d48a'; g.fillRect(x - 6, y - 4 + b, 12, 2); g.fillRect(x - 6, y + b, 8, 2); }
+      if ((k.kind !== 'log' && S.taken[k.id]) || !Story.avail(k)) continue;
+      const x = T2P(k.x), gy = T2P(k.y); if (!vis({ x, y: gy })) continue;
+      const fl = Math.sin(t * 2.6 + k.x * .7), y = gy - 12 + fl * 3; // hovering 9–15px up
+      this.itemGlow(g, x, gy, y, this.itemCol(k), k === pk || (k.kind === 'ammo' && Math.hypot(p.x - x, p.y - gy) < 60), fl);
+      if (k.kind === 'log') Story.drawWreck(g, k, x, y);
       else if (k.kind === 'ammo') { g.fillStyle = '#4a525a'; g.fillRect(x - 10, y - 6, 20, 12); g.fillStyle = '#8ff7ff'; g.fillRect(x - 6, y - 2, 12, 4); }
-      else {
-        const gr = g.createRadialGradient(x, y + b, 2, x, y + b, 34); gr.addColorStop(0, 'rgba(95,242,214,.55)'); gr.addColorStop(1, 'rgba(95,242,214,0)');
-        g.fillStyle = gr; g.fillRect(x - 34, y - 34 + b, 68, 68);
-        if (k.kind === 'weapon') { g.save(); g.translate(x - 16, y + b); g.rotate(-.5); Player.prototype.drawWeapon(g, WEAPONS[k.w]); g.restore(); }
-        else if (k.kind === 'vigor') { g.fillStyle = '#e1d6c1'; g.fillRect(x - 4, y - 10 + b, 8, 18); g.fillStyle = '#e0503f'; g.fillRect(x - 4, y - 5 + b, 8, 9); g.fillStyle = '#ffb3a8'; g.fillRect(x - 1, y - 8 + b, 2, 14); }
-        else { g.fillStyle = '#e1d6c1'; g.fillRect(x - 3, y - 10 + b, 6, 18); g.fillStyle = '#5ff2d6'; g.fillRect(x - 3, y - 4 + b, 6, 8); }
-      }
+      else if (k.kind === 'weapon') { g.save(); g.translate(x - 16, y); g.rotate(-.5); Player.prototype.drawWeapon(g, WEAPONS[k.w]); g.restore(); }
+      else if (k.kind === 'coil') { g.fillStyle = '#4a525a'; g.fillRect(x - 9, y - 7, 18, 14); g.fillStyle = '#c87533'; for (let j = -6; j <= 6; j += 3) g.fillRect(x + j - 1, y - 5, 2, 10); g.fillStyle = '#ffd9a0'; g.fillRect(x - 9, y - 1, 18, 2); }
+      else if (k.kind === 'vigor') { g.fillStyle = '#e1d6c1'; g.fillRect(x - 4, y - 10, 8, 18); g.fillStyle = '#e0503f'; g.fillRect(x - 4, y - 5, 8, 9); g.fillStyle = '#ffb3a8'; g.fillRect(x - 1, y - 8, 2, 14); }
+      else { g.fillStyle = '#e1d6c1'; g.fillRect(x - 3, y - 10, 6, 18); g.fillStyle = '#5ff2d6'; g.fillRect(x - 3, y - 4, 6, 8); }
     }
+    Story.draw(g, vis);
     // dropped experience
     if (S.drop) { const x = S.drop.x, y = S.drop.y + Math.sin(t * 3) * 3; const gr = g.createRadialGradient(x, y, 1, x, y, 26); gr.addColorStop(0, 'rgba(200,255,244,.9)'); gr.addColorStop(1, 'rgba(95,242,214,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, 26, 0, TAU); g.fill(); }
+  },
+  // ── item highlight: colour per kind; read logs fade to a pale glow
+  itemCol(k) {
+    if (k.kind === 'log') return Story.read()[k.log] ? '170,220,225' : '255,210,122';
+    return { weapon: '95,242,214', injector: '95,242,214', vigor: '255,110,95', ammo: '143,247,255', coil: '230,140,70' }[k.kind] || '255,255,255';
+  },
+  // shadow on the ground (gy), halo and ring around the item floating at y; hot = in reach
+  itemGlow(g, x, gy, y, col, hot, fl) {
+    g.fillStyle = 'rgba(0,0,0,.32)'; g.beginPath(); g.ellipse(x, gy + 6, 12 - fl * 2, 4.5 - fl * .8, 0, 0, TAU); g.fill();
+    const pulse = .5 + .5 * Math.sin(this.time * 4 + x);
+    g.save(); g.globalCompositeOperation = 'lighter'; // additive, so the glow shows on bright sand as well as in the dark
+    const R = hot ? 46 : 36, gr = g.createRadialGradient(x, y, 2, x, y, R);
+    gr.addColorStop(0, `rgba(${col},${(hot ? .75 : .45) + .15 * pulse})`); gr.addColorStop(1, `rgba(${col},0)`); g.fillStyle = gr; g.fillRect(x - R, y - R, R * 2, R * 2);
+    const bh = hot ? 70 : 52, bg = g.createLinearGradient(0, gy, 0, gy - bh); // a short beam of light rising from the spot
+    bg.addColorStop(0, `rgba(${col},${hot ? .5 : .32})`); bg.addColorStop(1, `rgba(${col},0)`); g.fillStyle = bg; g.fillRect(x - 5, gy - bh, 10, bh);
+    g.restore();
+    const rr = 17 + 3 * pulse; g.strokeStyle = `rgba(${col},${hot ? 1 : .75})`; g.lineWidth = hot ? 3 : 2;
+    g.beginPath(); g.ellipse(x, gy + 6, rr, rr * .38, 0, 0, TAU); g.stroke(); // a ring on the ground marks the spot
+    if (hot) { g.lineWidth = 2; g.beginPath(); g.arc(x, y, rr + 5, 0, TAU); g.stroke(); }
   },
   drawDark(g, cx, cy, k) {
     if (this.dark < .02) return;
@@ -611,6 +633,8 @@ Object.assign(G, {
     for (const d of World.decor) if (d.k === 'crystal' && Math.abs(d.x - cx) < 900 && Math.abs(d.y - cy) < 700) light(d.x, d.y, 60, .5);
     if (this.boss && !this.boss.dead && !this.boss.dormant) light(this.boss.x, this.boss.y, 200, .7);
     if (this.save.drop) light(this.save.drop.x, this.save.drop.y, 90, .8);
+    for (const it of PICKUPS) if ((it.kind === 'log' || !this.save.taken[it.id]) && Story.avail(it)) light(T2P(it.x), T2P(it.y) - 10, 70, .75);
+    light(T2P(RELAY.x), T2P(RELAY.y) - 10, 80, .7);
     lg.globalCompositeOperation = 'source-over';
     g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(L, 0, 0);
   }
@@ -631,6 +655,7 @@ const HUD = {
     g.fillStyle = '#5ff2d6'; g.fillRect(24 + 160 * abc / 100, 54, 1.5, 9);
     g.font = F(600, 12); g.textAlign = 'left'; g.fillStyle = p.res >= abc ? '#7ff7e4' : 'rgba(239,230,214,.6)';
     g.fillText(`F  ${ab.name}`, 192, 63);
+    Story.leads().slice(0, 2).forEach(([t, d], i) => { g.textAlign = 'left'; g.font = F(700, 13); g.fillStyle = '#ffd27a'; g.fillText(t, 24, 100 + i * 34); g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.75)'; g.fillText(d, 24, 116 + i * 34); });
     if (p.frenzyT > 0) { g.fillStyle = '#ff9a3c'; g.font = F(700, 13); g.fillText(`Frenzy ${p.frenzyT.toFixed(1)}s`, 24, 80); }
     // injectors and firearm, bottom left
     const by = H - 28;
@@ -712,7 +737,6 @@ const UI = {
     this.$('bCont').onclick = () => { Sfx.init(); Music.start(); this.close(); G.start(G.loadSave()); };
     const mv = this.$('musicVol'); mv.value = Music.vol; try { const v = parseFloat(localStorage.getItem('echoes-music-vol')); if (!isNaN(v)) mv.value = v; } catch (e) { }
     mv.oninput = () => Music.setVolume(parseFloat(mv.value));
-    this.$('rdX').onclick = () => this.close();
     this.$('bResume').onclick = () => this.close();
     let armed2 = false;
     this.disarm = () => { armed2 = false; this.$('bRestart').textContent = 'Start over'; }; // every pause starts disarmed
@@ -729,7 +753,7 @@ const UI = {
     };
     G.uiOpen = true; this.cur = 'start';
   },
-  open(id) { this.close(true); if (id === 'pause' && this.disarm) this.disarm(); if (G.player) G.player.shotHold = null; this.cur = id; this.$(id).classList.add('show'); G.uiOpen = true; Input.clear(); const b = this.$(id).querySelector('button.pri, button'); if (b) b.focus(); },
+  open(id) { this.close(true); if (id === 'pause') { if (this.disarm) this.disarm(); this.fillLeads(); } if (G.player) G.player.shotHold = null; this.cur = id; this.$(id).classList.add('show'); G.uiOpen = true; Input.clear(); const b = this.$(id).querySelector('button.pri, button'); if (b) b.focus(); },
   close(keep) { document.querySelectorAll('.ov').forEach(o => o.classList.remove('show')); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (!keep) { G.uiOpen = false; this.cur = null; Input.clear(); } },
   // Skill tree: spend points earned from guardians and the Excavator. back: a station to return to when done.
   skillTree(back) {
@@ -775,15 +799,39 @@ const UI = {
       if (!any) continue; const x = (R.x0 + R.x1) / 2 * k, y = (R.y0 + R.y1) / 2 * k;
       g.lineWidth = 4; g.strokeStyle = 'rgba(20,14,12,.8)'; g.strokeText(R.name, x, y); g.fillStyle = 'rgba(243,231,210,.85)'; g.fillText(R.name, x, y);
     }
-    for (const k2 of PICKUPS) if (seen(k2.x, k2.y) && !S.taken[k2.id] && k2.kind !== 'log') dot(k2.x, k2.y, k2.kind === 'vigor' ? '#e0503f' : k2.kind === 'ammo' ? '#8ff7ff' : '#5ff2d6', 4);
+    for (const k2 of PICKUPS) if (seen(k2.x, k2.y) && !S.taken[k2.id] && k2.kind !== 'log') dot(k2.x, k2.y, k2.kind === 'vigor' ? '#e0503f' : k2.kind === 'ammo' ? '#8ff7ff' : k2.kind === 'coil' ? '#c87533' : '#5ff2d6', 4);
     for (const st of STATIONS) if (seen(st.x, st.y)) dot(st.x, st.y, S.stations[st.id] ? '#5ff2d6' : '#8a847a', 6, S.stations[st.id] ? st.name : 'Station (not attuned)');
     for (const e of G.enemies) if ((e.d.mini || e.d.boss) && !e.dead && seen(Math.floor(e.home.x / TILE), Math.floor(e.home.y / TILE))) dot(e.home.x / TILE - .5, e.home.y / TILE - .5, '#d9483b', 7, e.d.name, '#ff8a7a');
+    if (seen(RELAY.x, RELAY.y)) dot(RELAY.x, RELAY.y, '#f3e7d2', 5, RELAY.name, '#f3e7d2');
+    for (const k2 of PICKUPS) if (k2.kind === 'log' && Story.avail(k2) && seen(k2.x, k2.y) && !Story.read()[k2.log]) dot(k2.x, k2.y, '#ffd27a', 4);
     if (S.drop) dot(S.drop.x / TILE - .5, S.drop.y / TILE - .5, '#c8fff4', 6, `${S.drop.amt} XP`, '#7ff7e4');
     const p = G.player, px = p.x / TILE * k, py = p.y / TILE * k;
     g.save(); g.translate(px, py); g.rotate(p.face); g.fillStyle = '#fff'; g.strokeStyle = '#140e0d'; g.lineWidth = 2; g.beginPath(); g.moveTo(9, 0); g.lineTo(-6, -6); g.lineTo(-3, 0); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke(); g.restore();
     this.open('map');
   },
-  reader(log) { this.$('rdT').textContent = log.t; this.$('rdB').textContent = log.b; this.open('reader'); },
+  fillLeads() {
+    const el = this.$('leads'); if (!el || !G.save) return;
+    const open = Story.leads(), done = Story.done();
+    const R = Story.read(), logs = Object.keys(LOGS).filter(id => R[id]), n = Story.count();
+    el.innerHTML = (open.length ? `<h3>Leads</h3>${open.map(([t, d]) => `<p class="muted"><b style="color:var(--ink)">${t}</b> — ${d}</p>`).join('')}` : '')
+      + (logs.length ? `<h3>Logs · ${n.read} of ${n.all}</h3><div class="row">${logs.map(id => `<button data-log="${id}">${LOGS[id].t.split(' — ')[0]}</button>`).join('')}</div>` : '');
+    el.querySelectorAll('[data-log]').forEach(b => b.onclick = () => this.reader(LOGS[b.dataset.log], () => this.open('pause')));
+  },
+  // A conversation: one line at a time; Space, Enter or the button continues
+  dialog(n, lines, onDone) {
+    let i = 0; const T = this.$('tkT'), B = this.$('tkB'), R = this.$('tkR'), N = this.$('tkN');
+    T.textContent = n.name; R.textContent = n.role;
+    const show = () => { B.textContent = lines[i].replace(/\n/g, '\n\n'); B.classList.toggle('static', lines[i].startsWith('[static]')); N.textContent = i < lines.length - 1 ? 'Continue' : 'Done'; N.focus(); };
+    N.onclick = () => { if (++i < lines.length) show(); else { this.close(); onDone && onDone(); } };
+    this.open('talk'); show();
+  },
+  // A recovered log. onClose runs after it is dismissed.
+  reader(log, onClose) {
+    this.$('rdT').textContent = log.t; this.$('rdS').textContent = log.src || ''; this.$('rdB').textContent = log.b.replace(/\n/g, '\n\n');
+    this.$('rdB').classList.toggle('human', log.style === 'recorder');
+    this.$('rdX').onclick = () => { this.close(); onClose && onClose(); };
+    this.open('reader');
+  },
   station(st) {
     const S = G.save, p = G.player, cost = levelCost(S.level), el = this.$('stBody');
     const attrs = [['vit', 'Vitality', `Max health ${p.maxHp} → ${p.maxHp + 10}`], ['end', 'Endurance', `Max stamina ${p.maxSt} → ${p.maxSt + 8}`], ['str', 'Strength', `Melee damage +${S.lv.str * 6}% → +${S.lv.str * 6 + 6}%`]];
@@ -809,8 +857,10 @@ const UI = {
   },
   end() {
     const S = G.save, m = Math.floor(S.playTime / 60), s = Math.floor(S.playTime % 60);
-    this.$('endBody').innerHTML = `<h1>The Frontier</h1><p class="sub">Vertical slice complete</p>
-      <p>The Excavator Core hums in your pack. Beyond the blast door, the plateau drops toward the Verdant — elites and status effects wait there.</p>
+    const done = Story.done();
+    this.$('endBody').innerHTML = `<h1>The Frontier</h1><p class="sub">Region 1 complete · next: the Verdant</p>
+      ${Story.endingHTML()}
+      ${done.length ? `<h3>Leads followed</h3><p class="muted">${done.join('<br>')}</p>` : ''}
       <div class="stats"><div><b>${m}:${String(s).padStart(2, '0')}</b><span>time</span></div><div><b>${S.deaths}</b><span>deaths</span></div><div><b>${S.level}</b><span>level</span></div><div><b>${S.owned.length} / 3</b><span>weapons found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'injector' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'injector').length}</b><span>injectors found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'vigor' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'vigor').length}</b><span>vigor grafts found</span></div></div>
       <div class="row"><button class="pri" id="endKeep">Keep exploring</button><button id="endNew">Start over</button></div>`;
     this.$('endKeep').onclick = () => { this.close(); const p = G.player; p.x = T2P(141); p.y = T2P(64); };
