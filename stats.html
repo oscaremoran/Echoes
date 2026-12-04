@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Echoes — Internal Stats</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: a designer's balance sheet — dense, exact, quiet.
+   IDEA: the survey tablet's diagnostics screen behind the game.
+   PICTURE: the time-to-kill matrix, shaded like a heat map, is the first thing you read.
+   COLOUR and TYPE: the game's umber ground, teal for the player, ochre for enemies, red for attack zones; Chakra Petch with tabular figures.
+   LAYOUT: one column of ruled tables, section links across the top, wide tables scroll sideways. */
+:root{color-scheme:dark;--bg:#1c1412;--panel:#241a17;--ink:#efe6d6;--mute:#b5a796;--line:rgba(239,230,214,.12);--teal:#5ff2d6;--dust:#c08a4e;--red:#ff6b5a}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 'Chakra Petch',system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(22px,3.5vw,48px) max(4vw,16px);max-width:1240px;margin:0 auto}
+header.band{padding-bottom:8px}
+h1{font-size:clamp(32px,5vw,48px);line-height:1.05;margin:0 0 6px;text-wrap:balance}
+h2{font-size:24px;line-height:1.15;margin:0 0 4px}
+h3{font-size:16px;margin:22px 0 8px;color:var(--dust)}
+p{max-width:72ch;margin:0 0 12px;color:var(--mute)}
+a{color:var(--teal)}
+nav{position:sticky;top:0;z-index:2;background:rgba(28,20,18,.94);backdrop-filter:blur(6px);border-bottom:1px solid var(--line)}
+nav .scroll{display:flex;gap:4px;padding:6px max(4vw,16px);max-width:1240px;margin:0 auto}
+nav a{flex:none;text-decoration:none;color:var(--ink);padding:10px 12px;border-radius:5px;font-weight:600;font-size:14px}
+nav a:hover,nav a:focus-visible{background:#33261f;outline:none}
+section{border-top:1px solid var(--line)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:14px}
+th,td{padding:7px 10px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{font-weight:600;color:var(--mute);font-size:13px;position:sticky;top:0;background:var(--bg)}
+td.n,th.n{text-align:right}
+tr.sub td{color:var(--mute);font-size:13px}
+tbody tr:hover td{background:#2a1f1b}
+.tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px;font-weight:600}
+.tag.red{background:rgba(255,74,61,.18);color:#ff8a7c}.tag.white{background:rgba(255,241,200,.12);color:#fff1c8}
+.tag.p2{background:rgba(255,154,60,.18);color:#ffb26b}.tag.sp{background:rgba(95,242,214,.12);color:var(--teal)}
+.cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:10px;margin:12px 0 4px}
+.card{background:var(--panel);border-radius:6px;padding:12px 14px}
+.card b{display:block;font-size:24px;line-height:1.1}.card span{color:var(--mute);font-size:13px}
+.heat td.n{font-weight:600}
+.win{display:flex;align-items:center;gap:8px;justify-content:flex-end}
+.bar{width:64px;height:6px;background:#3a2c26;border-radius:3px;overflow:hidden}.bar i{display:block;height:100%;background:var(--teal)}
+.note{font-size:13px;color:#9c8f80}
+@media(max-width:600px){table{font-size:13px}th,td{padding:6px 8px}}
+</style>
+</head>
+<body>
+<header class="band">
+  <h1>Echoes — internal stats</h1>
+  <p>Live numbers for the Frontier slice, read straight from the game’s data files, so this page always matches what you play. Times are in seconds, distances in pixels (one map tile is 32px). Enemy numbers already include the global pacing adjustment.</p>
+  <p><a href="index.html">Back to the game</a></p>
+</header>
+<nav aria-label="Sections"><div class="scroll">
+  <a href="#ttk">Time to kill</a><a href="#difficulty">Difficulty tests</a><a href="#player">Player</a><a href="#weapons">Weapons</a>
+  <a href="#perks">Upgrades</a><a href="#enemies">Enemies</a><a href="#attacks">Enemy attacks</a><a href="#boss">Excavator</a><a href="#world">World</a>
+</div></nav>
+
+<section id="ttk" class="band">
+  <h2>Seconds to kill each enemy with light-attack chains</h2>
+  <p>Sustained damage per second of each weapon’s light chain, after armour, ignoring misses and the Bulwark’s frontal shield. Lower is faster. Elite phase-2 armour changes are not included.</p>
+  <div class="scroll"><table class="heat" id="ttkT"></table></div>
+</section>
+
+<section id="difficulty" class="band">
+  <h2>Difficulty tests</h2>
+  <p id="diffNote"></p>
+  <div class="scroll"><table id="diffT"></table></div>
+  <h3>Bot profiles</h3>
+  <div class="scroll"><table id="profT"></table></div>
+</section>
+
+<section id="player" class="band">
+  <h2>Player</h2>
+  <div class="cards" id="playerCards"></div>
+  <div class="scroll"><table id="playerT"></table></div>
+</section>
+
+<section id="weapons" class="band">
+  <h2>Weapons</h2>
+  <div class="scroll"><table id="weapSum"></table></div>
+  <h3>Every attack</h3>
+  <p>Dodge-cancel: seconds into recovery after which a dodge can interrupt the attack. Heavy attacks can be charged for up to the listed time, adding up to 60% damage and stagger.</p>
+  <div class="scroll"><table id="weapT"></table></div>
+</section>
+
+<section id="perks" class="band">
+  <h2>Upgrades</h2>
+  <p>Defeating a mini-boss or the Excavator offers three of these at random; each can be taken once. Finishers also refill <span id="finAmmo"></span> pulse rounds (up to <span id="ammoMax"></span>).</p>
+  <div class="scroll"><table id="perkT"></table></div>
+</section>
+
+<section id="enemies" class="band">
+  <h2>Enemies</h2>
+  <div class="scroll"><table id="enemyT"></table></div>
+</section>
+
+<section id="attacks" class="band">
+  <h2>Enemy attacks</h2>
+  <p>Every attack marks the ground red before it lands — dodge out of the zone; dodging gives no invulnerability. <span class="tag red">locks aim</span> attacks stop turning to follow you just before they hit, so a late sidestep works; <span class="tag white">tracks</span> attacks keep turning toward you. Shockwave rings always have gaps. Reach is measured from the enemy’s edge.</p>
+  <div class="scroll"><table id="atkT"></table></div>
+</section>
+
+<section id="boss" class="band">
+  <h2>The Excavator</h2>
+  <div class="cards" id="bossCards"></div>
+  <div class="scroll"><table id="bossT"></table></div>
+</section>
+
+<section id="world" class="band">
+  <h2>World</h2>
+  <h3>Areas</h3>
+  <div class="scroll"><table id="regionT"></table></div>
+  <h3>Area gates</h3>
+  <p>Each gate stays sealed until every enemy that spawns in its area is dead. Once opened it stays open, even after enemies respawn.</p>
+  <div class="scroll"><table id="gateT"></table></div>
+  <h3>Pickups and stations</h3>
+  <div class="scroll"><table id="pickT"></table></div>
+</section>
+
+<script src="js/core.js"></script>
+<script src="js/data.js"></script>
+<script src="js/difficulty.js"></script>
+<script>
+{
+const $ = id => document.getElementById(id);
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const f = (v, d = 2) => v == null || isNaN(v) ? '—' : (+v).toFixed(d).replace(/\.?0+$/, m => m.includes('.') ? '' : m);
+const pct = v => v == null ? '—' : Math.round(v * 100) + '%';
+const table = (el, head, rows) => {
+  $(el).innerHTML = `<thead><tr>${head.map(h => `<th class="${h[1] || ''}">${esc(h[0])}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody>`;
+};
+const td = (v, n) => `<td class="${n ? 'n' : ''}">${v}</td>`;
+const steps = k => k.steps || [k];
+const regionOf = (x, y) => (REGIONS.find(r => x >= r.x0 && x < r.x1 && y >= r.y0 && y < r.y1) || { name: '—' }).name;
+const W = Object.values(WEAPONS), E = Object.entries(ENEMY_DEFS).filter(([, d]) => !d.boss);
+
+// light chain: hits follow each other at active end + 25% of recovery; the last hit plays out fully
+const chain = w => { let t = 0, dmg = 0; w.light.forEach((a, i) => { dmg += a.dmg; t += a.w + a.a + (i === w.light.length - 1 ? a.r : a.r * .25); }); return { dmg, t, dps: dmg / t }; };
+
+// ── time to kill
+{
+  const rows = E.map(([k, d]) => {
+    const cells = W.map(w => { const c = chain(w); let dps = c.dps * (1 - d.armor * (1 - w.armorPen)) * (w.fast && d.agile ? 1.25 : 1); return d.hp / dps; });
+    const best = Math.min(...cells);
+    return `<tr><td>${esc(d.name)}</td>${td(d.hp, 1)}${td(pct(d.armor), 1)}${cells.map(v => `<td class="n" style="background:rgba(95,242,214,${(.32 * best / v).toFixed(2)})">${f(v, 1)}s</td>`).join('')}</tr>`;
+  });
+  rows.push(`<tr><td>The Excavator (phase 1 armour)</td>${td(ENEMY_DEFS.excavator.hp, 1)}${td(pct(ENEMY_DEFS.excavator.armor), 1)}${W.map(w => { const v = ENEMY_DEFS.excavator.hp / (chain(w).dps * (1 - ENEMY_DEFS.excavator.armor * (1 - w.armorPen))); return td(f(v, 0) + 's', 1); }).join('')}</tr>`);
+  table('ttkT', [['Enemy'], ['HP', 'n'], ['Armour', 'n'], ...W.map(w => [w.name, 'n'])], rows);
+}
+
+// ── difficulty
+{
+  const D = typeof DIFFICULTY !== 'undefined' ? DIFFICULTY : null;
+  if (!D) { $('diffNote').textContent = 'No test results found (js/difficulty.js).'; }
+  else {
+    $('diffNote').textContent = `Run on ${D.date}. ${D.note}`;
+    const winCell = r => { const p = r.wins / r.trials; return `<td class="n"><span class="win">${r.wins}/${r.trials}<span class="bar"><i style="width:${Math.round(p * 100)}%"></i></span></span></td>`; };
+    table('diffT', [['Scenario'], ['Player'], ['Wins', 'n'], ['Time to win', 'n'], ['Health left', 'n'], ['Injectors used', 'n'], ['Hits taken', 'n'], ['Boss health left when losing', 'n']],
+      D.rows.map(r => `<tr><td>${esc(r.scenario)}</td><td>${esc(r.skill)}</td>${winCell(r)}${td(r.winTime == null ? '—' : f(r.winTime, 0) + 's', 1)}${td(pct(r.hpLeft), 1)}${td(f(r.injUsed, 1), 1)}${td(f(r.hitsTaken, 1), 1)}${td(r.bossHpOnLoss == null ? '' : pct(r.bossHpOnLoss), 1)}</tr>`));
+    table('profT', [['Player'], ['How the bot plays']], Object.entries(D.profiles).map(([k, v]) => `<tr><td>${esc(k)}</td><td style="white-space:normal">${esc(v)}</td></tr>`));
+  }
+}
+
+// ── player
+{
+  const P = PLAYER, full = P.st, chainCost = k => Math.round(P.dodgeCost * (1 + P.chainMul * k));
+  let left = full, dodges = 0; while (left > 0) { left -= chainCost(dodges); dodges++; }
+  $('playerCards').innerHTML = [
+    [P.hp, 'health'], [P.st, 'stamina'], [P.speed, 'move speed (px/s)'], [dodges, 'back-to-back dodges from a full bar'],
+    [f(P.stDelay + full / P.stRegen, 2) + 's', 'empty to full stamina'], ['none', 'dodge invulnerability'],
+    [`${P.injectors} × ${P.healAmount}`, 'injectors × health'], [PISTOL.dmg, 'pistol damage']
+  ].map(([b, s]) => `<div class="card"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+  const rows = [
+    ['Health', P.hp, `+${P.hpPerVit} per Vitality level`], ['Stamina', P.st, `+${P.stPerEnd} per Endurance level`], ['Melee damage bonus', '0%', `+${P.dmgPerStr * 100}% per Strength level`],
+    ['Move speed', P.speed + ' px/s', 'no sprint'], ['Move speed while injecting', P.healSpeed + ' px/s', ''],
+    ['Stamina regeneration', P.stRegen + ' /s', `starts ${P.stDelay}s after spending`], ['Exhaustion lockout', P.exhaust + 's', 'when stamina hits zero'],
+    ['Dodge cost', [0, 1, 2, 3].map(chainCost).join(' → '), `each dodge within ${P.chainWindow}s of the last costs more`], ['Stamina pause after a dodge', P.dodgeDelay + 's', ''],
+    ['Dodge duration', P.dodgeTime + 's', `then ${P.dodgeRecovery}s recovery; no invulnerability — get out of the zone`],
+    ['Injector', `+${P.healAmount} health`, `${P.healTime}s to use; ${P.injectors} carried, refilled at stations`], ['Flinch when hit', P.hurtStun + 's', 'can dodge or attack out after 0.1s'],
+    ['Pulse Pistol', `${PISTOL.dmg} dmg · ${PISTOL.stg} stagger`, `${PISTOL.cd}s between shots, ${PISTOL.speed} px/s, ~${Math.round(PISTOL.speed * PISTOL.life)} px range; no magazine`]
+  ];
+  table('playerT', [['Stat'], ['Value', 'n'], ['Notes']], rows.map(r => `<tr><td>${esc(r[0])}</td>${td(esc(r[1]), 1)}<td>${esc(r[2])}</td></tr>`));
+}
+
+// ── weapons
+{
+  table('weapSum', [['Weapon'], ['Light chain', 'n'], ['Chain damage', 'n'], ['Chain time', 'n'], ['Light DPS', 'n'], ['Heavy damage', 'n'], ['Heavy charged', 'n'], ['Armour pierce', 'n'], ['Ability'], ['Traits']],
+    W.map(w => { const c = chain(w); return `<tr><td>${esc(w.name)}</td>${td(w.light.length + ' hits', 1)}${td(c.dmg, 1)}${td(f(c.t) + 's', 1)}${td(f(c.dps, 1), 1)}${td(w.heavy.dmg, 1)}${td(Math.round(w.heavy.dmg * 1.6), 1)}${td(pct(w.armorPen), 1)}<td>${esc(w.ability.name)} (${w.ability.cost} Resonance)</td><td>${[w.kinetic && 'kinetic', w.hyper && 'holds through hits', w.fast && '+25% vs agile'].filter(Boolean).map(t => `<span class="tag sp">${t}</span>`).join(' ')}</td></tr>`; }));
+  const rows = [];
+  for (const w of W) {
+    const list = [...w.light.map((a, i) => ['Light ' + (i + 1), a]), ['Heavy', w.heavy], ['Dodge-strike (×2 as a counter)', w.dstrike], ['Ability · ' + w.ability.name, w.ability]];
+    list.forEach(([n, a], i) => rows.push(`<tr>${i === 0 ? `<td rowspan="${list.length}">${esc(w.name)}</td>` : ''}<td>${esc(n)}</td>${td(a.w, 1)}${td(a.a, 1)}${td(a.r, 1)}${td(f(a.w + a.a + a.r), 1)}${td(a.dmg, 1)}${td(a.stg, 1)}${td(a.st || 0, 1)}${td(a.aoe ? 'r ' + a.radius : a.reach, 1)}${td(a.aoe ? '—' : a.width, 1)}${td(a.lunge || 0, 1)}${td(a.cancel, 1)}${td(a.charge ? a.charge + 's' : '', 1)}</tr>`));
+  }
+  table('weapT', [['Weapon'], ['Attack'], ['Wind-up', 'n'], ['Active', 'n'], ['Recovery', 'n'], ['Total', 'n'], ['Damage', 'n'], ['Stagger', 'n'], ['Stamina', 'n'], ['Reach', 'n'], ['Width', 'n'], ['Lunge', 'n'], ['Dodge-cancel', 'n'], ['Charge', 'n']], rows);
+}
+
+// ── upgrades
+{
+  $('finAmmo').textContent = PISTOL.finisherAmmo; $('ammoMax').textContent = PISTOL.max;
+  table('perkT', [['Upgrade'], ['Effect']], PERKS.map(p => `<tr><td>${esc(p.name)}</td><td style="white-space:normal">${esc(p.desc)}</td></tr>`));
+}
+
+// ── enemies
+{
+  const count = {}; SPAWNS.forEach(([t]) => count[t] = (count[t] || 0) + 1);
+  table('enemyT', [['Enemy'], ['HP', 'n'], ['Poise', 'n'], ['Armour', 'n'], ['Speed', 'n'], ['Notices you at', 'n'], ['Experience', 'n'], ['Phase 2'], ['Traits'], ['In the Frontier', 'n']],
+    E.map(([k, d]) => `<tr><td>${esc(d.name)}</td>${td(d.hp, 1)}${td(d.poise, 1)}${td(pct(d.armor), 1)}${td(f(d.speed, 0), 1)}${td(d.aggro, 1)}${td(d.xp, 1)}<td>${d.phase2 ? `<span class="tag p2">${pct(d.phase2.at)} HP · ${esc(d.phase2.label)}</span> ×${d.phase2.speed} speed${d.phase2.armor !== undefined ? ', armour ' + pct(d.phase2.armor) : ''}` : ''}</td><td>${[d.light && 'flinches easily', d.agile && 'hops away from slow swings', d.ranged && 'keeps its distance', d.shield && 'frontal shield', d.mini && 'mini-boss · stays dead'].filter(Boolean).map(t => `<span class="tag sp">${t}</span>`).join(' ')}</td>${td(count[k] || 0, 1)}</tr>`));
+  const rows = [];
+  for (const [, d] of E) {
+    const all = [...d.attacks.map(a => [a, false]), ...(d.phase2 ? d.phase2.attacks.map(a => [a, true]) : [])];
+    for (const [a, p2] of all) steps(a).forEach((s, i, arr) => {
+      const special = [s.summon && `summons ${s.summon.n} ${s.summon.type}s (max ${s.summon.cap})`, s.volley && `${s.volley}-shot volley`, s.rockfall && `${s.rockfall.n} falling rocks, ${s.rockfall.delay}s warning`, s.crash && `wall crash stalls ${s.crash}s`, s.whiff && `miss stalls ${s.whiff}s`, s.wave && `shockwave ${s.wave.dmg}`, s.leap && 'leaps to you', s.proj && `projectile ${s.proj.speed} px/s`].filter(Boolean);
+      rows.push(`<tr><td>${esc(d.name)}</td><td>${esc(a.id)}${arr.length > 1 ? ' ' + (i + 1) + '/' + arr.length : ''} ${p2 ? '<span class="tag p2">phase 2</span>' : ''}</td><td><span class="tag ${s.red ? 'red' : 'white'}">${s.red ? 'locks aim' : 'tracks'}</span></td>${td(f(s.w), 1)}${td(s.a, 1)}${td(s.r, 1)}${td(s.dmg || '—', 1)}${td(s.dmg ? Math.ceil(PLAYER.hp / s.dmg) : '—', 1)}${td(s.shape === 'circle' || s.leap ? 'r ' + s.radius : s.reach ?? '—', 1)}${td(s.lunge ? f(s.lunge, 0) : '', 1)}${td(i === 0 ? a.cd + 's' : '', 1)}<td>${special.map(t => `<span class="tag sp">${esc(t)}</span>`).join(' ')}</td></tr>`);
+    });
+  }
+  table('atkT', [['Enemy'], ['Attack'], ['Aim'], ['Wind-up', 'n'], ['Active', 'n'], ['Recovery', 'n'], ['Damage', 'n'], ['Hits to kill you', 'n'], ['Reach', 'n'], ['Lunge', 'n'], ['Cooldown', 'n'], ['Special']], rows);
+}
+
+// ── boss
+{
+  const B = ENEMY_DEFS.excavator;
+  $('bossCards').innerHTML = [[B.hp, 'health'], [B.poise, 'poise'], [pct(B.armor) + ' → 0%', 'armour, phase 1 → 2'], ['50% · 25%', 'phase 2 · phase 3 (falling rocks, charge chains into discharge)'], ['×2', 'damage to the core after a wall crash'], ['×1.5', 'damage from behind in phase 2'], ['×0.85', 'wind-ups in phase 2'], [B.xp, 'experience']]
+    .map(([b, s]) => `<div class="card"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
+  const how = { stomp: 'Raises front legs — dodge sideways', sweep: 'Drills spin up — get behind it', slam: 'Body glows — leave the circle', charge: 'Backs up, red lane — dodge across; hitting a wall stuns it 2.4s', discharge: 'Core charges — stand in one of the ring’s gaps, between the orbs', spin: 'Phase 2 only — keep away, punish the dizzy recovery' };
+  const rows = [];
+  for (const a of Object.values(EXC)) steps(a).forEach((s, i, arr) => rows.push(`<tr><td>${esc(a.id)}${arr.length > 1 ? ' ' + (i + 1) + '/' + arr.length : ''}</td><td><span class="tag ${s.red ? 'red' : 'white'}">${s.red ? 'locks aim' : 'tracks'}</span></td>${td(f(s.w), 1)}${td(f(s.w * .85), 1)}${td(s.a, 1)}${td(s.r, 1)}${td(a.id === 'discharge' ? '20 ring + 14 orbs' : s.dmg, 1)}${td(i === 0 ? a.cd + 's' : '', 1)}<td>${esc(i === 0 ? how[a.id] || '' : '')}</td></tr>`));
+  table('bossT', [['Attack'], ['Aim'], ['Wind-up', 'n'], ['Phase 2 wind-up', 'n'], ['Active', 'n'], ['Recovery', 'n'], ['Damage', 'n'], ['Cooldown', 'n'], ['How to read it']], rows);
+}
+
+// ── world
+{
+  const by = {}; SPAWNS.forEach(([t, x, y]) => { const r = regionOf(x, y); (by[r] = by[r] || {})[t] = (by[r][t] || 0) + 1; });
+  const types = E.map(([k]) => k);
+  table('regionT', [['Area'], ['Darkness', 'n'], ...types.map(t => [ENEMY_DEFS[t].name, 'n']), ['Total', 'n'], ['Station']],
+    REGIONS.map(r => { const c = by[r.name] || {}, tot = types.reduce((s, t) => s + (c[t] || 0), 0), st = STATIONS.find(s => regionOf(s.x, s.y) === r.name);
+      return `<tr><td>${esc(r.name)}</td>${td(pct(r.dark), 1)}${types.map(t => td(c[t] || '', 1)).join('')}${td(tot, 1)}<td>${st ? esc(st.name) : ''}</td></tr>`; }));
+  table('gateT', [['Gate'], ['Opens when this area is cleared'], ['Enemies to kill', 'n'], ['Tile', 'n']], AREA_GATES.map(gt => { const c = by[gt.region] || {}, n = types.reduce((s, t) => s + (c[t] || 0), 0), at = gt.row ? `${gt.row.x0}–${gt.row.x1}, ${gt.row.y}` : `${gt.col.x}, ${gt.col.y0}–${gt.col.y1}`; return `<tr><td>The way ${esc(gt.label)}</td><td>${esc(gt.region)}</td>${td(n, 1)}${td(at, 1)}</tr>`; }));
+  const rows = [...STATIONS.map(s => ['Resonance Station', s.name, s.x, s.y]), ...PICKUPS.map(p => [p.kind === 'weapon' ? 'Weapon' : p.kind === 'log' ? 'Note' : p.kind === 'ammo' ? 'Ammunition' : 'Injector upgrade',
+    p.kind === 'weapon' ? WEAPONS[p.w].name : p.kind === 'log' ? LOGS[p.log].t : p.kind === 'ammo' ? `+${p.n} rounds` : '+1 injector', p.x, p.y])];
+  table('pickT', [['Kind'], ['What'], ['Area'], ['Tile', 'n']], rows.map(r => `<tr><td>${esc(r[0])}</td><td>${esc(r[1])}</td><td>${esc(regionOf(r[2], r[3]))}</td>${td(r[2] + ', ' + r[3], 1)}</tr>`));
+}
+}
+</script>
+</body>
+</html>

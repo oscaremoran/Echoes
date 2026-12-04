@@ -1,0 +1,633 @@
+'use strict';
+// ── Game: loop, combat resolution, effects, camera, HUD, stations, death and the boss encounter
+const SAVE_KEY = 'echoes-frontier-v1';
+const T2P = (t) => (t + .5) * TILE;
+function freshSave() {
+  return { xp: 0, level: 1, lv: { vit: 0, end: 0, str: 0 }, owned: ['monoblade'], slots: ['monoblade', null], active: 0, maxInj: PLAYER.injectors, inj: PLAYER.injectors, ammo: 16,
+    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
+}
+const regionAt = (tx, ty) => REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1) || null;
+// Resonance Stations are safe ground: nothing spawns near them and enemies won't follow you onto them
+const SAFE_SPAWN = 9, SAFE_CHASE = 7;
+G.safeAt = (x, y, r = SAFE_CHASE) => STATIONS.some(s => Math.hypot(x / TILE - s.x - .5, y / TILE - s.y - .5) < r);
+const levelCost = l => Math.round(300 * Math.pow(1.15, l - 1));
+
+Object.assign(G, {
+  time: 0, enemies: [], projs: [], parts: [], nums: [], rings: [], waves: [], decals: [], ghosts: [], toasts: [],
+  hitstop: 0, slowT: 0, hazards: [], perkPending: 0, shakeV: 0, cam: { x: 0, y: 0 }, mouseW: { x: 0, y: 0 }, uiOpen: false, banner: null, region: null,
+  boss: null, bossSealed: false, bossActive: false, once: {}, stats: { kills: 0 }, dark: 0, hpTrail: 100, dying: false, deathT: 0, running: false, ended: false,
+
+  // ── setup
+  init() {
+    this.cv = document.getElementById('c'); this.g = this.cv.getContext('2d');
+    this.lc = document.createElement('canvas'); this.lg = this.lc.getContext('2d');
+    Input.init(this.cv);
+    const fit = () => {
+      this.dpr = Math.min(2, window.devicePixelRatio || 1); this.cw = innerWidth; this.ch = innerHeight;
+      this.cv.width = Math.round(this.cw * this.dpr); this.cv.height = Math.round(this.ch * this.dpr);
+      this.scale = clamp(Math.min(this.cw / 1000, this.ch / 640), .55, 1.6);
+      this.us = clamp(Math.min(this.cw / 1280, this.ch / 760), .72, 1.2);
+    };
+    fit(); addEventListener('resize', fit);
+    const autoPause = () => { if (this.running && !this.uiOpen && !this.ended) UI.open('pause'); };
+    addEventListener('blur', autoPause); document.addEventListener('visibilitychange', () => { if (document.hidden) autoPause(); });
+    UI.init();
+    let last = now();
+    const loop = () => { const t = now(), dt = Math.min(.05, t - last); last = t; if (this.running) { if (!this.uiOpen) this.update(dt); this.render(); } requestAnimationFrame(loop); };
+    requestAnimationFrame(loop);
+  },
+  loadSave() { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); if (s && s.lv) { const f = freshSave(); return Object.assign(f, s, { cleared: s.cleared || {}, minis: s.minis || {}, perks: s.perks || {} }); } } catch (e) { } return null; },
+  persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch (e) { } },
+  wipe() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { } },
+  start(save) {
+    this.save = save || freshSave();
+    World.build(this.save.broken);
+    const st = STATIONS.find(s => s.id === this.save.station) || STATIONS[0];
+    this.player = new Player(T2P(st.x), T2P(st.y) + 40);
+    this.cam.x = this.player.x; this.cam.y = this.player.y; this.hpTrail = this.player.hp;
+    this.bossSealed = false; this.bossActive = false; this.dying = false; this.ended = false; this.region = null;
+    this.parts = []; this.nums = []; this.rings = []; this.decals = []; this.ghosts = []; this.toasts = [];
+    this.respawnEnemies(); this.running = true;
+    if (!save) { this.toast('Survey Pod 9 is wrecked. Head north-east across the Dust Flats.', 4); this.toast('Read the ground markings — they teach the basics.', 4); }
+    this.persist();
+  },
+  // keepRegion: the area you're resting in — its enemies are left exactly as they are (dead stay dead)
+  respawnEnemies(keepRegion) {
+    const old = this.enemies; this.enemies = [];
+    SPAWNS.forEach(([t, x, y], i) => {
+      if (keepRegion && regionAt(x, y) === keepRegion) { const e = old.find(o => o.spawn === i && !o.dead); if (e) this.enemies.push(e); return; }
+      if (G.safeAt(T2P(x), T2P(y), SAFE_SPAWN)) return;
+      if (ENEMY_DEFS[t].mini && this.save.minis[t]) return; // mini-bosses stay dead
+      const e = new Enemy(t, T2P(x), T2P(y)); e.spawn = i; e.region = (regionAt(x, y) || {}).name; this.enemies.push(e);
+    });
+    this.boss = null;
+    if (!this.save.bossDead) { this.boss = new Excavator(T2P(130), T2P(64)); this.enemies.push(this.boss); }
+    this.projs = []; this.waves = [];
+    if (this.player) this.player.lock = null;
+  },
+
+  // ── effects
+  shake(v) { this.shakeV = Math.max(this.shakeV, v); },
+  burst(x, y, n, col, spd, size, life) { for (let i = 0; i < n; i++) { const a = rand(0, TAU), s = rand(.2, 1) * spd; this.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: life * rand(.6, 1), max: life, col, s: size * rand(.6, 1.3) }); } if (this.parts.length > 700) this.parts.splice(0, this.parts.length - 700); },
+  ring(x, y, r, col) { this.rings.push({ x, y, r, col, t: 0 }); },
+  num(x, y, txt, col) { this.nums.push({ x, y, txt: String(txt), col, t: 0 }); },
+  decal(x, y, r, col) { this.decals.push({ x, y, r, col, rot: rand(0, TAU) }); if (this.decals.length > 80) this.decals.shift(); },
+  ghost(p) { this.ghosts.push({ x: p.x, y: p.y, face: p.face, t: 0 }); },
+  toast(msg, dur = 2.4) { if (this.toasts.some(t => t.msg === msg)) return; this.toasts.push({ msg, t: 0, dur }); if (this.toasts.length > 4) this.toasts.shift(); },
+  toastOnce(key, msg) { if (this.once[key]) return; this.once[key] = true; this.toast(msg, 3.6); },
+  addXp(n) { this.save.xp += n; },
+  perk(id) { return !!(this.save && this.save.perks[id]); },
+  ammoMax() { return PISTOL.max + (this.perk('scav') ? 12 : 0); },
+  // close call: an attack just missed you — the next dodge-strike within the window is a counter
+  nearMiss() {
+    const p = this.player; if (!p || p.state === 'dead') return;
+    if (!(p.closeCall > 0)) { this.num(p.x, p.y - 30, 'Close call', '#7ff7e4'); Sfx.play('perfect'); }
+    p.closeCall = .8; this.toastOnce('counter', 'Close call! Click during or right after a dodge to counter-strike for double damage.');
+  },
+  finisherTarget() { const p = this.player; return this.enemies.find(e => !e.dead && e.state === 'broken' && dist(p, e) < e.r + p.r + 50) || null; },
+  // falling rocks / mortar shells: red circles that land after a delay
+  rockfall(target, spec, dmg, owner) {
+    for (let i = 0; i < spec.n; i++) {
+      let x = target.x, y = target.y;
+      if (i > 0) for (let k = 0; k < 8; k++) { const a = rand(0, TAU), d = rand(spec.r * 1.2, spec.spread); x = target.x + Math.cos(a) * d; y = target.y + Math.sin(a) * d; if (!World.solidPx(x, y) && this.hazards.every(h => Math.hypot(h.x - x, h.y - y) > spec.r * 1.4)) break; }
+      this.hazards.push({ x, y, r: spec.r, t: -i * .12, delay: spec.delay, dmg, owner });
+    }
+  },
+
+  // ── combat resolution: an enemy attack or projectile reaches the player
+  hitPlayer(src, info) {
+    const p = this.player; if (p.state === 'dead' || this.dying) return 'none';
+    if (p.iframe) return 'dodged'; // only finishers and abilities grant invulnerability; dodging does not
+    p.hurt(info.dmg, info.from || src, info.kb || 220);
+    return 'hit';
+  },
+
+  // ── shockwave rings always carry gaps you can stand in (the only way to survive one up close)
+  GAP_W: .55,
+  makeGaps(n) { const o = rand(0, TAU); return Array.from({ length: n }, (_, i) => o + i / n * TAU + rand(-.4, .4)); },
+  inGap(a, gaps, slack = 0) { return !!gaps && gaps.some(g => Math.abs(angDiff(a, g)) < this.GAP_W / 2 + slack); },
+  drawGapMarks(g, x, y, r, gaps, k) {
+    if (!gaps) return;
+    g.strokeStyle = `rgba(127,247,228,${.35 + .6 * k})`; g.lineWidth = 5; g.lineCap = 'round';
+    for (const a of gaps) { g.beginPath(); g.arc(x, y, r, a - this.GAP_W / 2 + .05, a + this.GAP_W / 2 - .05); g.stroke(); }
+    g.lineCap = 'butt';
+  },
+
+  breakWall(tx, ty) {
+    const b = World.breakAt(tx, ty); if (!b) return;
+    this.save.broken[b.id] = true; this.persist();
+    Sfx.play('break'); this.shake(10);
+    for (const i of b.tiles) { const x = T2P(i % World.W), y = T2P(Math.floor(i / World.W)); this.burst(x, y, 8, '#8a6a50', 220, 4, .8); }
+    this.toast('The rock gives way — a hidden passage', 2.6);
+  },
+
+  applyPerk(id) {
+    const S = this.save, P = PERKS.find(p => p.id === id); S.perks[id] = true;
+    if (id === 'pockets') { S.maxInj++; S.inj++; }
+    if (id === 'vigor') this.player.hp += 25;
+    Sfx.play('station'); this.toast(`${P.name}: ${P.desc}`, 3.5); this.persist();
+  },
+  toggleLock() {
+    const p = this.player;
+    const c = this.enemies.filter(e => !e.dead && !e.dormant && dist(p, e) < 480 && World.los(p.x, p.y, e.x, e.y));
+    if (!c.length) { p.lock = null; return; }
+    c.sort((a, b) => (dist(p, a) + Math.abs(angDiff(p.aim, angTo(p, a))) * 120) - (dist(p, b) + Math.abs(angDiff(p.aim, angTo(p, b))) * 120));
+    if (!p.lock) p.lock = c[0];
+    else { const i = c.indexOf(p.lock); p.lock = i < 0 ? c[0] : i + 1 < c.length ? c[i + 1] : null; }
+  },
+
+  // ── interaction
+  nearInteract() {
+    const p = this.player;
+    for (const e of this.enemies) if (!e.dead && e.state === 'broken' && dist(p, e) < e.r + p.r + 46) return { type: 'fin', e, label: 'Finisher' };
+    for (const s of STATIONS) if (Math.hypot(p.x - T2P(s.x), p.y - T2P(s.y)) < 56) return { type: 'station', s, label: this.save.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station' };
+    for (const k of PICKUPS) {
+      if (k.kind === 'ammo' || (k.kind !== 'log' && this.save.taken[k.id])) continue;
+      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'log' ? 'Read: ' + LOGS[k.log].t : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : 'Take medical injector' };
+    }
+    return null;
+  },
+  interact() { // F: finisher if something is broken, else use what's here, else the weapon special
+    const it = this.nearInteract(); if (!it) { this.player.tryAbility(); return; }
+    if (it.type === 'fin') this.player.startFinisher(it.e);
+    else if (it.type === 'station') this.rest(it.s);
+    else this.takePickup(it.k);
+  },
+  takePickup(k) {
+    const S = this.save;
+    if (k.kind === 'log') { UI.reader(LOGS[k.log]); return; }
+    S.taken[k.id] = true; Sfx.play('pickup'); this.burst(T2P(k.x), T2P(k.y), 16, '#5ff2d6', 140, 2, .6);
+    if (k.kind === 'weapon') {
+      S.owned.push(k.w);
+      if (!S.slots[1]) { S.slots[1] = k.w; this.toast(`${WEAPONS[k.w].name} equipped in your second slot — press X to swap`, 4); }
+      else this.toast(`${WEAPONS[k.w].name} stored — change loadout at a Resonance Station`, 4);
+      this.toast(WEAPONS[k.w].blurb, 5);
+    } else if (k.kind === 'injector') { S.maxInj++; S.inj++; this.toast(`Medical injector found — you now carry ${S.maxInj}`, 3.5); }
+    this.persist();
+  },
+  rest(st) {
+    const S = this.save, p = this.player, first = !S.stations[st.id];
+    S.stations[st.id] = true; S.station = st.id;
+    p.hp = p.maxHp; p.st = p.maxSt; S.inj = S.maxInj; S.ammo = Math.max(S.ammo, this.ammoMax()); this.hazards = [];
+    this.respawnEnemies(regionAt(st.x, st.y)); Sfx.play('station'); this.ring(T2P(st.x), T2P(st.y), 120, '#5ff2d6');
+    if (first) this.toast('Resonance Station attuned — you’ll return here if you fall', 3);
+    this.persist(); UI.station(st);
+  },
+  travel(st) {
+    const p = this.player; p.x = T2P(st.x); p.y = T2P(st.y) + 40; p.vx = p.vy = 0; this.save.station = st.id;
+    this.cam.x = p.x; this.cam.y = p.y; this.persist(); // the rest before travelling already respawned the world
+  },
+
+  // ── death and the boss
+  onDeath() {
+    const S = this.save, p = this.player;
+    S.deaths++; Sfx.play('death'); this.slowT = 1; this.dying = true; this.deathT = 0;
+    this.lostDrop = !!S.drop;
+    S.drop = S.xp > 0 ? { x: p.x, y: p.y, amt: S.xp } : null;
+    if (this.bossActive) S.drop = S.xp > 0 ? { x: T2P(112), y: T2P(59), amt: S.xp } : null; // keep it reachable outside the sealed arena
+    S.xp = 0;
+  },
+  respawn() {
+    const S = this.save, st = STATIONS.find(s => s.id === S.station) || STATIONS[0], p = new Player(T2P(st.x), T2P(st.y) + 40);
+    p.res = 0; this.player = p; S.inj = S.maxInj; S.ammo = Math.max(S.ammo, this.ammoMax()); this.hazards = [];
+    this.bossSealed = false; this.bossActive = false; this.dying = false;
+    this.respawnEnemies(); this.cam.x = p.x; this.cam.y = p.y; this.hpTrail = p.hp; this.persist();
+    if (this.lostDrop) this.toast('Your earlier unrecovered experience is gone', 3);
+    if (S.drop) this.toast(`${S.drop.amt} experience waits where you fell`, 3.5);
+  },
+  startBoss() {
+    this.bossActive = true; this.bossSealed = true; this.boss.wake();
+    this.banner = { t: 0, title: 'The Excavator', sub: 'Autonomous mining rig — Region 1' };
+  },
+  onBossDead() {
+    const S = this.save; S.bossDead = true; S.core = true; S.xp += this.boss.d.xp;
+    this.bossSealed = false; this.bossActive = false;
+    this.banner = { t: 0, title: 'Excavator silenced', sub: 'Acquired: Excavator Core · 3000 experience · choose an upgrade' }; this.perkPending = 2;
+    this.toast('The blast door to the east has opened', 4); this.persist();
+  },
+
+  // ── simulation
+  update(rdt) {
+    Input.tick();
+    if (this.slowT > 0) this.slowT -= rdt;
+    let dt = rdt * (this.slowT > 0 ? .35 : 1);
+    if (this.hitstop > 0) { if (Input.peek('dodge', .05)) this.hitstop = 0; else { this.hitstop -= rdt; dt = 0; } }
+    this.time += dt; this.save.playTime += rdt;
+    const p = this.player;
+    this.mouseW.x = (Input.mouse.x - this.cw / 2) / this.scale + this.cam.x;
+    this.mouseW.y = (Input.mouse.y - this.ch / 2) / this.scale + this.cam.y;
+    if (this.dying) { this.deathT += rdt; if (this.deathT > 2.8) this.respawn(); }
+    if (this.perkPending > 0 && !this.dying) { this.perkPending -= rdt; if (this.perkPending <= 0) UI.perkChoice(); }
+    if (dt > 0) {
+      p.update(dt);
+      for (const e of this.enemies) if (e.d.boss || e.state !== 'idle' || (Math.abs(e.x - p.x) < 1200 && Math.abs(e.y - p.y) < 900)) e.update(dt);
+      this.enemies = this.enemies.filter(e => !e.dead || e.d.boss || e.deadT < 1.3);
+      this.separate();
+      this.updProjs(dt); this.updWaves(dt);
+      this.triggers();
+    }
+    for (const q of this.parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= Math.exp(-4 * dt); q.vy *= Math.exp(-4 * dt); q.life -= dt; }
+    this.parts = this.parts.filter(q => q.life > 0);
+    for (const r of this.rings) r.t += dt; this.rings = this.rings.filter(r => r.t < .45);
+    for (const n of this.nums) { n.t += rdt; n.y -= rdt * 30; } this.nums = this.nums.filter(n => n.t < .9);
+    for (const gh of this.ghosts) gh.t += rdt; this.ghosts = this.ghosts.filter(gh => gh.t < .25);
+    for (const t of this.toasts) t.t += rdt; this.toasts = this.toasts.filter(t => t.t < t.dur);
+    if (this.banner) { this.banner.t += rdt; if (this.banner.t > 3.4) this.banner = null; }
+    Music.update(this);
+    this.hpTrail = this.hpTrail > p.hp ? Math.max(p.hp, this.hpTrail - rdt * 40) : p.hp;
+    // camera
+    const lead = p.state === 'dead' ? 0 : 36, tx = p.x + Math.cos(p.aim) * lead, ty = p.y + Math.sin(p.aim) * lead, k = 1 - Math.exp(-10 * rdt);
+    let fx = tx, fy = ty; if (this.bossActive && this.boss && !this.boss.dead) { fx = lerp(tx, this.boss.x, .25); fy = lerp(ty, this.boss.y, .25); }
+    this.cam.x = lerp(this.cam.x, fx, k); this.cam.y = lerp(this.cam.y, fy, k);
+    this.shakeV *= Math.exp(-9 * rdt);
+  },
+  separate() {
+    const p = this.player, list = [p, ...this.enemies.filter(e => !e.dead && !e.dormant && Math.abs(e.x - p.x) < 900 && Math.abs(e.y - p.y) < 700)];
+    for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+      const a = list[i], b = list[j];
+      if (a === p && (p.state === 'dodge' || p.state === 'finisher') && b.r < 24) continue;
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || .01, o = a.r + b.r - d; if (o <= 0) continue;
+      const ma = a.d && a.d.boss ? 1e6 : a.r * a.r, mb = b.d && b.d.boss ? 1e6 : b.r * b.r, wa = mb / (ma + mb), wb = ma / (ma + mb);
+      a.x -= dx / d * o * wa; a.y -= dy / d * o * wa; b.x += dx / d * o * wb; b.y += dy / d * o * wb;
+      World.collide(a); World.collide(b);
+    }
+  },
+  updProjs(dt) {
+    const p = this.player;
+    for (const pr of this.projs) {
+      pr.x += pr.vx * dt; pr.y += pr.vy * dt; pr.life -= dt;
+      if (World.solidPx(pr.x, pr.y)) { pr.life = 0; this.burst(pr.x, pr.y, 5, pr.col, 120, 2, .3); continue; }
+      if (pr.owner === 'p') {
+        for (const e of this.enemies) {
+          if (e.dead || e.dormant || Math.hypot(e.x - pr.x, e.y - pr.y) > e.r + pr.r) continue;
+          e.takeHit({ dmg: pr.dmg, stg: pr.stg, ranged: true, pen: .2, from: { x: pr.x - pr.vx * .05, y: pr.y - pr.vy * .05 } });
+          pr.life = 0; break;
+        }
+      } else if (Math.hypot(p.x - pr.x, p.y - pr.y) < p.r + pr.r) {
+        const r = this.hitPlayer(pr, { dmg: pr.dmg, red: pr.red, kb: 160, owner: pr.src, proj: pr, from: pr });
+        if (r !== 'dodged') { pr.life = 0; this.burst(pr.x, pr.y, 6, pr.col, 120, 2, .3); }
+      }
+    }
+    this.projs = this.projs.filter(pr => pr.life > 0);
+  },
+  updWaves(dt) {
+    const p = this.player;
+    for (const w of this.waves) {
+      w.r += w.speed * dt;
+      if (w.owner === 'p') { for (const e of this.enemies) if (!e.dead && !e.dormant && !w.hitSet.has(e) && Math.abs(dist(w, e) - w.r) < w.thick + e.r) { w.hitSet.add(e); e.takeHit({ dmg: w.dmg, stg: w.stg, kinetic: true, pen: .5, from: w }); } continue; }
+      const d = dist(w, p);
+      if (!w.hit && Math.abs(d - w.r) < w.thick + p.r * .5 && !(w.gaps && this.inGap(angTo(w, p), w.gaps, -Math.atan2(p.r * .6, Math.max(d, 1))))) {
+        w.hit = true;
+        if (w.dmg > 0) this.hitPlayer(w, { dmg: w.dmg, red: true, kb: 300, from: w });
+        else { const a = angTo(w, p); p.vx += Math.cos(a) * 380; p.vy += Math.sin(a) * 380; }
+      } else if (w.gaps && !w.hit && w.dmg > 0 && !w.nm && Math.abs(d - w.r) < w.thick) { w.nm = true; this.nearMiss(); }
+    }
+    this.waves = this.waves.filter(w => w.r < w.max);
+    for (const h of this.hazards) {
+      h.t += dt;
+      if (h.t >= h.delay && !h.done) {
+        h.done = true; const d = Math.hypot(p.x - h.x, p.y - h.y);
+        if (d <= h.r + p.r * .4) this.hitPlayer(h, { dmg: h.dmg, kb: 240, from: h }); else if (d <= h.r + 50) this.nearMiss();
+        this.burst(h.x, h.y, 14, '#8a6a50', 200, 4, .6); if (d < 600) { this.shake(4); Sfx.play('hit'); }
+      }
+    }
+    this.hazards = this.hazards.filter(h => h.t < h.delay + .15);
+  },
+  triggers() {
+    const p = this.player, S = this.save;
+    if (p.state === 'dead') return;
+    // dropped experience
+    if (S.drop && Math.hypot(p.x - S.drop.x, p.y - S.drop.y) < 30) { S.xp += S.drop.amt; this.toast(`Recovered ${S.drop.amt} experience`, 2.5); this.burst(S.drop.x, S.drop.y, 24, '#5ff2d6', 200, 2, .8); Sfx.play('pickup'); S.drop = null; this.persist(); }
+    // ammunition caches
+    for (const k of PICKUPS) if (k.kind === 'ammo' && !S.taken[k.id] && Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 30) { S.taken[k.id] = true; S.ammo = Math.min(this.ammoMax(), S.ammo + k.n); Sfx.play('pickup'); this.toast(`Pulse rounds +${k.n}`, 1.8); this.persist(); }
+    // regions
+    const tx = p.x / TILE, ty = p.y / TILE, reg = REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1);
+    if (reg && reg !== this.region) { this.region = reg; if (!this.bossActive) this.banner = { t: 0, title: reg.name, sub: 'The Frontier' }; }
+    this.dark = lerp(this.dark, reg ? reg.dark : 0, .03);
+    // area gates: open for good once every enemy from that area is dead
+    this.gateLeft = {};
+    for (const gt of AREA_GATES) {
+      if (S.cleared[gt.region]) continue;
+      const left = this.enemies.filter(e => !e.dead && e.region === gt.region).length;
+      this.gateLeft[gt.region] = left;
+      if (left === 0) {
+        S.cleared[gt.region] = true; this.persist(); Sfx.play('station'); this.shake(6);
+        this.toast(`${gt.region} cleared — the way ${gt.label} is open`, 3.5);
+        for (const i of World.gateTiles[AREA_GATES.indexOf(gt)]) this.burst(T2P(i % World.W), T2P(Math.floor(i / World.W)), 6, '#ffb26b', 160, 3, .7);
+      }
+    }
+    // boss arena
+    if (this.boss && !this.bossActive && !S.bossDead && tx > 118.5 && Math.hypot(tx - 130, ty - 64) < 11) this.startBoss();
+    // onward
+    if (S.bossDead && tx > 146.5 && !this.ended) { this.ended = true; UI.end(); }
+  },
+
+  // ── rendering
+  render() {
+    const c = this.cv, g = this.g, k = this.dpr * this.scale, p = this.player;
+    const sx = (Math.random() - .5) * this.shakeV * 2, sy = (Math.random() - .5) * this.shakeV * 2, cx = this.cam.x + sx, cy = this.cam.y + sy;
+    g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#1c1412'; g.fillRect(0, 0, c.width, c.height);
+    g.setTransform(k, 0, 0, k, c.width / 2 - cx * k, c.height / 2 - cy * k);
+    const vw = this.cw / this.scale, vh = this.ch / this.scale, x0 = cx - vw / 2, y0 = cy - vh / 2;
+    const vis = (o, m = 80) => o.x > x0 - m && o.x < x0 + vw + m && o.y > y0 - m && o.y < y0 + vh + m;
+    World.draw(g, x0, y0, vw, vh);
+    for (const d of this.decals) if (vis(d)) { g.fillStyle = d.col; g.globalAlpha = .28; g.beginPath(); g.ellipse(d.x, d.y, d.r, d.r * .6, d.rot, 0, TAU); g.fill(); g.globalAlpha = 1; }
+    this.drawGates(g);
+    this.drawSigns(g, vis);
+    this.drawProps(g, vis);
+    for (const e of this.enemies) if (vis(e, 300)) e.drawTele(g);
+    for (const h of this.hazards) {
+      if (h.t < 0) continue; const k = clamp(h.t / h.delay, 0, 1);
+      g.fillStyle = `rgba(255,74,61,${.08 + .22 * k})`; g.beginPath(); g.arc(h.x, h.y, h.r, 0, TAU); g.fill();
+      g.fillStyle = 'rgba(255,74,61,.18)'; g.beginPath(); g.arc(h.x, h.y, h.r * k, 0, TAU); g.fill();
+      g.strokeStyle = `rgba(255,74,61,${.4 + .5 * k})`; g.lineWidth = 2; g.beginPath(); g.arc(h.x, h.y, h.r, 0, TAU); g.stroke();
+      if (k > .55) { const fy = (1 - k) * 260; g.fillStyle = '#6e5246'; g.beginPath(); g.ellipse(h.x, h.y - fy, 12, 10, 0, 0, TAU); g.fill(); }
+    }
+    for (const w of this.waves) {
+      g.strokeStyle = w.col; g.globalAlpha = .75; g.lineWidth = w.thick;
+      if (!w.gaps) { g.beginPath(); g.arc(w.x, w.y, w.r, 0, TAU); g.stroke(); }
+      else { const gs = w.gaps.slice().sort((a, b) => a - b); gs.forEach((a, i) => { const b = gs[(i + 1) % gs.length] + (i === gs.length - 1 ? TAU : 0); g.beginPath(); g.arc(w.x, w.y, w.r, a + this.GAP_W / 2, b - this.GAP_W / 2); g.stroke(); }); }
+      g.globalAlpha = 1;
+    }
+    for (const r of this.rings) { g.strokeStyle = r.col; g.globalAlpha = 1 - r.t / .45; g.lineWidth = 3; g.beginPath(); g.arc(r.x, r.y, r.r * (.6 + r.t / .45 * .5), 0, TAU); g.stroke(); g.globalAlpha = 1; }
+    for (const gh of this.ghosts) { g.fillStyle = `rgba(127,247,228,${.35 * (1 - gh.t / .25)})`; g.beginPath(); g.arc(gh.x, gh.y, 12, 0, TAU); g.fill(); }
+    const ents = this.enemies.filter(e => vis(e, 120)); ents.push(p); ents.sort((a, b) => a.y - b.y);
+    for (const e of ents) { if (e === p && this.dying && this.deathT > .6) continue; e.draw(g); }
+    this.drawSwing(g);
+    for (const pr of this.projs) if (vis(pr)) { g.strokeStyle = pr.col; g.globalAlpha = .5; g.lineWidth = pr.r; g.beginPath(); g.moveTo(pr.x, pr.y); g.lineTo(pr.x - pr.vx * .03, pr.y - pr.vy * .03); g.stroke(); g.globalAlpha = 1; g.fillStyle = pr.col; g.beginPath(); g.arc(pr.x, pr.y, pr.r, 0, TAU); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(pr.x, pr.y, pr.r * .45, 0, TAU); g.fill(); }
+    for (const q of this.parts) { g.globalAlpha = clamp(q.life / q.max, 0, 1); g.fillStyle = q.col; g.fillRect(q.x - q.s / 2, q.y - q.s / 2, q.s, q.s); } g.globalAlpha = 1;
+    for (const e of this.enemies) if (vis(e, 120)) e.drawOver(g);
+    if (p.lock) { const e = p.lock, r = e.r + 10, a = this.time * 2; g.strokeStyle = '#7ff7e4'; g.lineWidth = 2; for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(e.x, e.y, r, a + i * TAU / 4, a + i * TAU / 4 + .7); g.stroke(); } }
+    g.textAlign = 'center';
+    for (const n of this.nums) { g.globalAlpha = 1 - n.t / .9; g.font = `700 ${n.txt.length > 4 ? 13 : 15}px "Chakra Petch",sans-serif`; g.fillStyle = 'rgba(0,0,0,.6)'; g.fillText(n.txt, n.x + 1, n.y + 1); g.fillStyle = n.col; g.fillText(n.txt, n.x, n.y); } g.globalAlpha = 1;
+    this.drawDark(g, cx, cy, k);
+    // vignette
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    const vg = g.createRadialGradient(c.width / 2, c.height / 2, Math.min(c.width, c.height) * .35, c.width / 2, c.height / 2, Math.max(c.width, c.height) * .75);
+    vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(10,5,4,.55)'); g.fillStyle = vg; g.fillRect(0, 0, c.width, c.height);
+    HUD.draw(g);
+  },
+  drawSwing(g) {
+    const p = this.player, a = p.atk; if (p.state !== 'attack' || !a) return;
+    const W = p.weapon, T = p.t; if (T < a.w || T > a.w + a.a + .08) return;
+    const k = clamp((T - a.w) / a.a, 0, 1), al = T > a.w + a.a ? .4 * (1 - (T - a.w - a.a) / .08) : .45;
+    g.save(); g.globalAlpha = al; g.fillStyle = W.col;
+    if (a.aoe) { const ox = p.x + Math.cos(p.face) * (a.offset || 0), oy = p.y + Math.sin(p.face) * (a.offset || 0); g.globalAlpha = al * .6; g.beginPath(); g.arc(ox, oy, a.radius * (.5 + .5 * k), 0, TAU); g.fill(); }
+    else {
+      const L = (a.reach + 6) * Math.min(1, .4 + k), h = a.width / 2;
+      g.translate(p.x, p.y); g.rotate(p.face);
+      g.beginPath(); g.moveTo(10, -h * .55); g.lineTo(L - 8, -h * .3); g.lineTo(L + 4, 0); g.lineTo(L - 8, h * .3); g.lineTo(10, h * .55); g.closePath(); g.fill();
+    }
+    g.restore();
+  },
+  drawGates(g) {
+    const S = this.save;
+    AREA_GATES.forEach((gt, k) => {
+      if (S.cleared[gt.region]) return;
+      const tiles = World.gateTiles[k]; let sx = 0, sy = 0;
+      for (const i of tiles) {
+        const x = (i % World.W) * TILE, y = Math.floor(i / World.W) * TILE; sx += x; sy += y;
+        g.fillStyle = `rgba(255,150,60,${.32 + .1 * Math.sin(this.time * 4 + x * .05)})`; g.fillRect(x, y, TILE, TILE);
+        g.fillStyle = 'rgba(255,220,170,.5)'; for (let j = 0; j < 3; j++) g.fillRect(x + ((this.time * 30 + j * 11 + y) % TILE), y, 2, TILE);
+      }
+      const n = (this.gateLeft || {})[gt.region];
+      if (tiles.length && n != null) {
+        const cx = sx / tiles.length + TILE / 2, cy = sy / tiles.length + TILE / 2, txt = `${n} ${n === 1 ? 'enemy' : 'enemies'} left`;
+        g.font = '700 14px "Chakra Petch",sans-serif'; g.textAlign = 'center'; const w = g.measureText(txt).width + 16;
+        g.fillStyle = 'rgba(28,20,18,.85)'; g.fillRect(cx - w / 2, cy - 12, w, 24); g.fillStyle = '#ffb26b'; g.fillText(txt, cx, cy + 5);
+      }
+    });
+    if (!S.bossDead) for (const i of World.gate) {
+      const x = (i % World.W) * TILE, y = Math.floor(i / World.W) * TILE;
+      const a = this.bossSealed ? .6 : .22 + .08 * Math.sin(this.time * 3 + y * .1);
+      g.fillStyle = this.bossSealed ? `rgba(255,120,60,${a})` : `rgba(230,220,200,${a})`; g.fillRect(x, y, TILE, TILE);
+      for (let k = 0; k < 3; k++) { g.fillStyle = `rgba(255,255,255,${.08 + .06 * Math.sin(this.time * 2 + k + y)})`; g.fillRect(x + ((this.time * 20 + k * 11 + y) % TILE), y, 2, TILE); }
+    }
+    if (!S.bossDead) for (const i of World.exit) {
+      const x = (i % World.W) * TILE, y = Math.floor(i / World.W) * TILE;
+      g.fillStyle = '#4a525a'; g.fillRect(x, y, TILE, TILE); g.fillStyle = '#d8842f';
+      for (let k = 0; k < TILE; k += 12) g.fillRect(x, y + k, TILE, 5);
+      g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(x + TILE - 3, y, 3, TILE);
+    }
+  },
+  drawSigns(g, vis) {
+    g.textAlign = 'center'; g.font = '600 13px "Chakra Petch",sans-serif';
+    for (const s of SIGNS) { const x = T2P(s.x), y = T2P(s.y); if (!vis({ x, y }, 300)) continue; const w = g.measureText(s.t).width + 18; g.fillStyle = 'rgba(28,20,18,.55)'; g.fillRect(x - w / 2, y - 12, w, 22); g.fillStyle = 'rgba(255,238,210,.85)'; g.fillText(s.t, x, y + 4); }
+  },
+  drawProps(g, vis) {
+    const S = this.save, t = this.time;
+    // crash pod
+    const px = T2P(11), py = T2P(73);
+    if (vis({ x: px, y: py }, 200)) {
+      g.fillStyle = 'rgba(20,12,10,.4)'; g.beginPath(); g.ellipse(px + 30, py + 10, 90, 40, .3, 0, TAU); g.fill();
+      g.save(); g.translate(px, py); g.rotate(-.4);
+      g.fillStyle = '#c9c2b4'; g.beginPath(); g.roundRect(-34, -20, 68, 40, 18); g.fill();
+      g.fillStyle = '#8a8478'; g.fillRect(-34, -4, 68, 8); g.fillStyle = '#21a594'; g.fillRect(14, -12, 12, 24);
+      g.fillStyle = '#3a302c'; g.beginPath(); g.moveTo(-10, -20); g.lineTo(4, -6); g.lineTo(-4, 4); g.lineTo(-18, -8); g.fill();
+      g.restore();
+      if (Math.random() < .3) this.parts.push({ x: px + rand(-6, 6), y: py - 10, vx: rand(-8, 8), vy: -rand(20, 40), life: 1.8, max: 1.8, col: 'rgba(120,110,100,.5)', s: rand(4, 8) });
+    }
+    // lamps
+    for (const l of World.lamps) if (vis(l)) {
+      const gr = g.createRadialGradient(l.x, l.y, 2, l.x, l.y, 70); gr.addColorStop(0, 'rgba(255,190,110,.35)'); gr.addColorStop(1, 'rgba(255,190,110,0)');
+      g.fillStyle = gr; g.fillRect(l.x - 70, l.y - 70, 140, 140); g.fillStyle = '#3a302c'; g.fillRect(l.x - 2, l.y - 10, 4, 12); g.fillStyle = '#ffd9a0'; g.fillRect(l.x - 3, l.y - 14, 6, 5);
+    }
+    // stations
+    for (const s of STATIONS) {
+      const x = T2P(s.x), y = T2P(s.y); if (!vis({ x, y }, 120)) continue;
+      const on = S.stations[s.id], cur = S.station === s.id, pulse = .5 + .5 * Math.sin(t * 2.5);
+      g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(x, y + 10, 22, 9, 0, 0, TAU); g.fill();
+      if (on) { const gr = g.createRadialGradient(x, y - 10, 4, x, y - 10, 60); gr.addColorStop(0, `rgba(95,242,214,${.35 + .2 * pulse})`); gr.addColorStop(1, 'rgba(95,242,214,0)'); g.fillStyle = gr; g.fillRect(x - 60, y - 70, 120, 120); }
+      g.fillStyle = '#3d3632'; g.beginPath(); g.moveTo(x - 12, y + 8); g.lineTo(x - 5, y - 26); g.lineTo(x + 5, y - 26); g.lineTo(x + 12, y + 8); g.fill();
+      g.fillStyle = on ? '#5ff2d6' : '#6a6660'; g.fillRect(x - 2, y - 24, 4, 26);
+      g.strokeStyle = on ? `rgba(127,247,228,${.6 + .4 * pulse})` : 'rgba(160,150,140,.6)'; g.lineWidth = 2.5;
+      g.beginPath(); g.ellipse(x, y - 34 + Math.sin(t * 2) * 3, 13, 5, 0, 0, TAU); g.stroke();
+      if (cur) { g.fillStyle = '#c8fff4'; g.beginPath(); g.arc(x, y - 34 + Math.sin(t * 2) * 3, 3, 0, TAU); g.fill(); }
+    }
+    // pickups
+    for (const k of PICKUPS) {
+      if (k.kind !== 'log' && S.taken[k.id]) continue;
+      const x = T2P(k.x), y = T2P(k.y); if (!vis({ x, y })) continue;
+      const b = Math.sin(t * 3 + k.x) * 2;
+      if (k.kind === 'log') { g.fillStyle = '#3d3632'; g.fillRect(x - 9, y - 7 + b, 18, 13); g.fillStyle = '#e8d48a'; g.fillRect(x - 6, y - 4 + b, 12, 2); g.fillRect(x - 6, y + b, 8, 2); }
+      else if (k.kind === 'ammo') { g.fillStyle = '#4a525a'; g.fillRect(x - 10, y - 6, 20, 12); g.fillStyle = '#8ff7ff'; g.fillRect(x - 6, y - 2, 12, 4); }
+      else {
+        const gr = g.createRadialGradient(x, y + b, 2, x, y + b, 34); gr.addColorStop(0, 'rgba(95,242,214,.55)'); gr.addColorStop(1, 'rgba(95,242,214,0)');
+        g.fillStyle = gr; g.fillRect(x - 34, y - 34 + b, 68, 68);
+        if (k.kind === 'weapon') { g.save(); g.translate(x - 16, y + b); g.rotate(-.5); Player.prototype.drawWeapon(g, WEAPONS[k.w], 0, 0); g.restore(); }
+        else { g.fillStyle = '#e1d6c1'; g.fillRect(x - 3, y - 10 + b, 6, 18); g.fillStyle = '#5ff2d6'; g.fillRect(x - 3, y - 4 + b, 6, 8); }
+      }
+    }
+    // dropped experience
+    if (S.drop) { const x = S.drop.x, y = S.drop.y + Math.sin(t * 3) * 3; const gr = g.createRadialGradient(x, y, 1, x, y, 26); gr.addColorStop(0, 'rgba(200,255,244,.9)'); gr.addColorStop(1, 'rgba(95,242,214,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, 26, 0, TAU); g.fill(); }
+  },
+  drawDark(g, cx, cy, k) {
+    if (this.dark < .02) return;
+    const c = this.cv, L = this.lc, lg = this.lg;
+    if (L.width !== c.width || L.height !== c.height) { L.width = c.width; L.height = c.height; }
+    lg.globalCompositeOperation = 'source-over'; lg.clearRect(0, 0, L.width, L.height);
+    lg.fillStyle = `rgba(8,5,8,${this.dark})`; lg.fillRect(0, 0, L.width, L.height);
+    lg.globalCompositeOperation = 'destination-out';
+    const light = (x, y, r, i) => {
+      const sx = (x - cx) * k + c.width / 2, sy = (y - cy) * k + c.height / 2, R = r * k;
+      if (sx < -R || sy < -R || sx > c.width + R || sy > c.height + R) return;
+      const gr = lg.createRadialGradient(sx, sy, 0, sx, sy, R); gr.addColorStop(0, `rgba(0,0,0,${i})`); gr.addColorStop(1, 'rgba(0,0,0,0)');
+      lg.fillStyle = gr; lg.fillRect(sx - R, sy - R, R * 2, R * 2);
+    };
+    light(this.player.x, this.player.y, 270, 1);
+    for (const l of World.lamps) light(l.x, l.y, 200, .9);
+    for (const s of STATIONS) if (this.save.stations[s.id]) light(T2P(s.x), T2P(s.y), 200, .9);
+    for (const pr of this.projs) light(pr.x, pr.y, 70, .7);
+    for (const d of World.decor) if (d.k === 'crystal' && Math.abs(d.x - cx) < 900 && Math.abs(d.y - cy) < 700) light(d.x, d.y, 60, .5);
+    if (this.boss && !this.boss.dead && !this.boss.dormant) light(this.boss.x, this.boss.y, 200, .7);
+    if (this.save.drop) light(this.save.drop.x, this.save.drop.y, 90, .8);
+    lg.globalCompositeOperation = 'source-over';
+    g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(L, 0, 0);
+  }
+});
+
+// ── Heads-up display (screen space)
+const HUD = {
+  draw(g) {
+    const Gm = G, u = Gm.us, W = Gm.cw / u, H = Gm.ch / u, p = Gm.player, S = Gm.save;
+    g.setTransform(Gm.dpr * u, 0, 0, Gm.dpr * u, 0, 0);
+    const F = (w, s) => `${w} ${s}px "Chakra Petch",sans-serif`;
+    // vitals
+    const bar = (x, y, w, h, f, col, back) => { g.fillStyle = 'rgba(12,8,7,.7)'; g.fillRect(x - 2, y - 2, w + 4, h + 4); if (back) { g.fillStyle = back[1]; g.fillRect(x, y, w * back[0], h); } g.fillStyle = col; g.fillRect(x, y, w * clamp(f, 0, 1), h); };
+    const hw = p.maxHp * 2.4, sw = p.maxSt * 2.4;
+    bar(24, 22, hw, 12, p.hp / p.maxHp, '#d9483b', [Gm.hpTrail / p.maxHp, '#f3e2c8']);
+    bar(24, 42, sw, 7, p.st / p.maxSt, p.exhaust > 0 ? '#7d6a4a' : '#e8d48a');
+    const ab = p.weapon.ability, abc = p.abCost(); bar(24, 56, 160, 5, p.res / 100, '#5ff2d6');
+    g.fillStyle = '#5ff2d6'; g.fillRect(24 + 160 * abc / 100, 54, 1.5, 9);
+    g.font = F(600, 12); g.textAlign = 'left'; g.fillStyle = p.res >= abc ? '#7ff7e4' : 'rgba(239,230,214,.6)';
+    g.fillText(`F  ${ab.name}`, 192, 63);
+    // injectors and firearm, bottom left
+    const by = H - 28;
+    for (let i = 0; i < S.maxInj; i++) { const x = 26 + i * 16; g.fillStyle = 'rgba(12,8,7,.7)'; g.fillRect(x - 2, by - 26, 12, 28); g.fillStyle = i < S.inj ? '#5ff2d6' : '#3a3330'; g.fillRect(x, by - 24, 8, 24); }
+    g.font = F(600, 12); g.fillStyle = 'rgba(239,230,214,.7)'; g.fillText('Hold F', 26 + S.maxInj * 16 + 4, by - 6);
+    const wx = 26 + S.maxInj * 16 + 64;
+    g.font = F(700, 20); g.fillStyle = '#efe6d6'; g.fillText(p.weapon.name, wx, by - 8);
+    const other = S.slots[1 - S.active]; g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.6)';
+    g.fillText(other ? `X  ${WEAPONS[other].name}` : 'No second weapon', wx, by + 8);
+    const gx = wx + Math.max(170, g.measureText(p.weapon.name).width + 30);
+    g.font = F(700, 20); g.fillStyle = S.ammo ? '#8ff7ff' : '#ff6b5a'; g.fillText(`${S.ammo} / ${G.ammoMax()}`, gx, by - 8);
+    g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.6)'; g.fillText('E  Pulse Pistol', gx, by + 8);
+    // experience, top right
+    g.textAlign = 'right'; g.font = F(700, 22); g.fillStyle = '#efe6d6'; g.fillText(S.xp.toLocaleString(), W - 24, 38);
+    g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.6)'; g.fillText(`Experience · Level ${S.level}`, W - 24, 56);
+    if (S.drop) { g.fillStyle = '#7ff7e4'; g.fillText(`${S.drop.amt} waiting where you fell`, W - 24, 74); }
+    const rg = Gm.region && Gm.region.name, nl = Gm.gateLeft && rg ? Gm.gateLeft[rg] : null;
+    if (nl) { g.textAlign = 'center'; g.font = F(600, 15); g.fillStyle = '#ffb26b'; g.fillText(`Clear the area to open the way on · ${nl} ${nl === 1 ? 'enemy' : 'enemies'} left`, W / 2, 30); }
+    g.fillStyle = 'rgba(239,230,214,.45)'; g.fillText('Esc  controls', W - 24, H - 20);
+    // boss bar
+    let B = Gm.bossActive && Gm.boss && !Gm.boss.dead ? Gm.boss : null;
+    if (!B) B = Gm.enemies.find(e => e.d.mini && !e.dead && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 900) || null;
+    if (B) {
+      const bw = Math.min(640, W - 80), bx = (W - bw) / 2, yy = H - 70;
+      g.textAlign = 'left'; g.font = F(700, 18); g.fillStyle = '#efe6d6'; g.fillText(B.d.name, bx, yy - 10);
+      bar(bx, yy, bw, 10, B.hp / B.maxHp, '#d9483b');
+      for (const m of B.d.boss ? [.5, .25] : [B.d.phase2 ? B.d.phase2.at : .5]) { g.fillStyle = 'rgba(243,226,200,.8)'; g.fillRect(bx + bw * m, yy - 3, 2, 16); }
+      bar(bx, yy + 16, bw, 3, B.stg / B.d.poise, B.state === 'broken' ? '#7ff7e4' : '#e8d48a');
+    }
+    // interaction prompt
+    const it = !Gm.dying && Gm.nearInteract();
+    if (it) { g.textAlign = 'center'; g.font = F(600, 16); const s = `F   ${it.label}`, w = g.measureText(s).width + 28; g.fillStyle = 'rgba(20,14,12,.82)'; g.fillRect(W / 2 - w / 2, H - 150, w, 34); g.fillStyle = '#7ff7e4'; g.fillText(s, W / 2, H - 128); }
+    // toasts
+    g.textAlign = 'center'; g.font = F(500, 16);
+    Gm.toasts.forEach((t, i) => { const a = Math.min(1, t.t * 4, (t.dur - t.t) * 2); g.globalAlpha = a; const w = Math.min(W - 40, g.measureText(t.msg).width + 30); g.fillStyle = 'rgba(20,14,12,.8)'; g.fillRect(W / 2 - w / 2, 92 + i * 38, w, 30); g.fillStyle = '#efe6d6'; g.fillText(t.msg, W / 2, 112 + i * 38, W - 60); });
+    g.globalAlpha = 1;
+    // region / boss banner
+    if (Gm.banner) {
+      const b = Gm.banner, a = Math.min(1, b.t * 2, (3.4 - b.t) * 1.5); g.globalAlpha = clamp(a, 0, 1);
+      g.font = F(700, 44); g.fillStyle = '#f3e7d2'; g.fillText(b.title, W / 2, H * .34);
+      g.fillStyle = '#c08a4e'; g.fillRect(W / 2 - 120, H * .34 + 14, 240, 2);
+      g.font = F(500, 17); g.fillStyle = 'rgba(239,230,214,.8)'; g.fillText(b.sub, W / 2, H * .34 + 40); g.globalAlpha = 1;
+    }
+    // death
+    if (Gm.dying) {
+      const a = clamp(Gm.deathT / 1.2, 0, 1); g.fillStyle = `rgba(8,4,4,${a * .75})`; g.fillRect(0, 0, W, H);
+      g.globalAlpha = a; g.font = F(700, 52); g.fillStyle = '#d9483b'; g.fillText('Signal lost', W / 2, H / 2);
+      g.font = F(500, 17); g.fillStyle = 'rgba(239,230,214,.8)'; g.fillText('Your experience remains where you fell. Recover it before you fall again.', W / 2, H / 2 + 36, W - 40); g.globalAlpha = 1;
+    }
+  }
+};
+
+// ── DOM overlays: start, station, reader, pause, ending
+const UI = {
+  KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed — no invulnerability)'], ['Click', 'Light thrust chain · on a broken enemy: finisher · during or right after a dodge: dodge-strike'], ['Right-click', 'Heavy · Hold: charge'],
+    ['E', 'Fire Pulse Pistol'], ['F', 'Tap: finisher, or use a station or pickup, otherwise weapon special · Hold: injector'],
+    ['X', 'Swap weapon'], ['Tab', 'Lock on / cycle'], ['Esc', 'Pause']],
+  $(id) { return document.getElementById(id); },
+  init() {
+    const keys = this.KEYS.map(([k, v]) => `<div><kbd>${k}</kbd><span>${v}</span></div>`).join('');
+    document.querySelectorAll('.keys').forEach(el => el.innerHTML = keys);
+    const sv = G.loadSave();
+    if (sv) { this.$('bCont').hidden = false; this.$('bNew').textContent = 'New game'; this.$('bNew').classList.remove('pri'); this.$('bCont').classList.add('pri'); }
+    let armed = false;
+    this.$('bNew').onclick = () => {
+      if (sv && !armed) { armed = true; this.$('bNew').textContent = 'Click again to erase progress'; return; }
+      Sfx.init(); Music.start(); G.wipe(); this.close(); G.start(null);
+    };
+    this.$('bCont').onclick = () => { Sfx.init(); Music.start(); this.close(); G.start(G.loadSave()); };
+    const mv = this.$('musicVol'); mv.value = Music.vol; try { const v = parseFloat(localStorage.getItem('echoes-music-vol')); if (!isNaN(v)) mv.value = v; } catch (e) { }
+    mv.oninput = () => Music.setVolume(parseFloat(mv.value));
+    this.$('rdX').onclick = () => this.close();
+    this.$('bResume').onclick = () => this.close();
+    let armed2 = false;
+    this.$('bRestart').onclick = () => {
+      if (!armed2) { armed2 = true; this.$('bRestart').textContent = 'Click again to erase progress'; return; }
+      armed2 = false; this.$('bRestart').textContent = 'Start over'; G.wipe(); this.close(); G.start(null);
+    };
+    G.onPauseKey = () => {
+      if (!G.running) return;
+      if (G.uiOpen) { if (this.cur !== 'end' && this.cur !== 'perk') this.close(); }
+      else this.open('pause');
+    };
+    G.uiOpen = true; this.cur = 'start';
+  },
+  open(id) { this.close(true); this.cur = id; this.$(id).classList.add('show'); G.uiOpen = true; Input.clear(); const b = this.$(id).querySelector('button.pri, button'); if (b) b.focus(); },
+  close(keep) { document.querySelectorAll('.ov').forEach(o => o.classList.remove('show')); if (!keep) { G.uiOpen = false; this.cur = null; Input.clear(); } },
+  perkChoice() {
+    const S = G.save, pool = PERKS.filter(p => !S.perks[p.id]); if (!pool.length) return;
+    const picks = []; while (picks.length < 3 && pool.length) picks.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
+    const el = this.$('perkBody');
+    el.innerHTML = `<h2>Choose an upgrade</h2><p class="muted">It lasts for the rest of your run.</p><div class="perks">${picks.map(p => `<button class="perk" data-perk="${p.id}"><b>${p.name}</b><span>${p.desc}</span></button>`).join('')}</div>`;
+    el.querySelectorAll('[data-perk]').forEach(b => b.onclick = () => { G.applyPerk(b.dataset.perk); this.close(); });
+    this.open('perk');
+  },
+  reader(log) { this.$('rdT').textContent = log.t; this.$('rdB').textContent = log.b; this.open('reader'); },
+  station(st) {
+    const S = G.save, p = G.player, cost = levelCost(S.level), el = this.$('stBody');
+    const attrs = [['vit', 'Vitality', `Max health ${p.maxHp} → ${p.maxHp + 10}`], ['end', 'Endurance', `Max stamina ${p.maxSt} → ${p.maxSt + 8}`], ['str', 'Strength', `Melee damage +${S.lv.str * 6}% → +${S.lv.str * 6 + 6}%`]];
+    const wb = slot => S.owned.map(w => `<button data-slot="${slot}" data-w="${w}" class="${S.slots[slot] === w ? 'pri' : ''}" ${S.slots[1 - slot] === w ? 'disabled' : ''}>${WEAPONS[w].name}</button>`).join('');
+    const others = STATIONS.filter(s => s.id !== st.id && S.stations[s.id]);
+    el.innerHTML = `
+      <h2>${st.name}</h2>
+      <p class="muted">Rested. Health, injectors and ammunition restored. Creatures have returned everywhere except here.</p>
+      <div class="row spread"><span class="big">${S.xp.toLocaleString()} <small>experience</small></span><span class="muted">Level ${S.level} · next level costs ${cost.toLocaleString()}</span></div>
+      <div class="attr">${attrs.map(([k, n, d]) => `<b>${n} <small>${S.lv[k]}</small></b><span class="muted">${d}</span><button data-lv="${k}" ${S.xp < cost ? 'disabled' : ''}>Level up</button>`).join('')}</div>
+      ${Object.keys(S.perks).length ? `<h3>Upgrades</h3><p class="muted">${PERKS.filter(p => S.perks[p.id]).map(p => p.name).join(' · ')}</p>` : ''}
+      <h3>Loadout</h3>
+      <div class="slot"><span class="muted">Slot 1</span><div class="row">${wb(0)}</div></div>
+      <div class="slot"><span class="muted">Slot 2</span><div class="row">${wb(1)}</div></div>
+      ${others.length ? `<h3>Travel</h3><div class="row">${others.map(s => `<button data-go="${s.id}">${s.name}</button>`).join('')}</div>` : ''}
+      <div class="row end"><button class="pri" id="stX">Leave station</button></div>`;
+    el.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => { const c = levelCost(S.level); if (S.xp < c) return; S.xp -= c; S.level++; S.lv[b.dataset.lv]++; p.hp = p.maxHp; p.st = p.maxSt; Sfx.play('pickup'); G.persist(); this.station(st); });
+    el.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => { S.slots[+b.dataset.slot] = b.dataset.w; G.persist(); this.station(st); });
+    el.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { G.travel(STATIONS.find(s => s.id === b.dataset.go)); this.close(); });
+    this.$('stX').onclick = () => this.close();
+    if (this.cur !== 'station') this.open('station');
+  },
+  end() {
+    const S = G.save, m = Math.floor(S.playTime / 60), s = Math.floor(S.playTime % 60);
+    this.$('endBody').innerHTML = `<h1>The Frontier</h1><p class="sub">Vertical slice complete</p>
+      <p>The Excavator Core hums in your pack. Beyond the blast door, the plateau drops toward the Verdant — elites and status effects wait there.</p>
+      <div class="stats"><div><b>${m}:${String(s).padStart(2, '0')}</b><span>time</span></div><div><b>${S.deaths}</b><span>deaths</span></div><div><b>${S.level}</b><span>level</span></div><div><b>${S.owned.length} / 3</b><span>weapons found</span></div><div><b>${S.maxInj - 3} / 1</b><span>injector upgrades</span></div></div>
+      <div class="row"><button class="pri" id="endKeep">Keep exploring</button><button id="endNew">Start over</button></div>`;
+    this.$('endKeep').onclick = () => { this.close(); const p = G.player; p.x = T2P(141); p.y = T2P(64); };
+    this.$('endNew').onclick = () => { G.wipe(); this.close(); G.start(null); };
+    this.open('end');
+  }
+};
+
+window.addEventListener('load', () => G.init());

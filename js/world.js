@@ -1,0 +1,232 @@
+'use strict';
+// ── The Frontier map: tile grid, collision, line of sight, cached terrain rendering
+// Tile values: 0 rock · 1 floor · 2 cracked rock (breakable) · 3 boss fog gate · 4 structure wall · 5 blast door
+const FLOOR_PAL = { 1: [196, 160, 112], 2: [178, 128, 80], 3: [84, 92, 100], 4: [132, 100, 76], 5: [70, 57, 50], 6: [86, 62, 54], 7: [96, 80, 68] };
+
+const World = {
+  W: 150, H: 92, CH: 16,
+  get(x, y) { if (x < 0 || y < 0 || x >= this.W || y >= this.H) return 0; return this.t[y * this.W + x]; },
+  isFloorV(v) { return v === 1 || v === 3 || v === 5 || v === 6; },
+  wallV(v) { return v === 0 || v === 2 || v === 4; },
+  solidAt(x, y) { const v = this.get(x, y); return v === 0 || v === 2 || v === 4 || (v === 3 && G.bossSealed) || (v === 5 && !G.save.bossDead) || (v === 6 && !(G.save.cleared || {})[AREA_GATES[this.gid[y * this.W + x]].region]); },
+  solidPx(x, y) { return this.solidAt(Math.floor(x / TILE), Math.floor(y / TILE)); },
+
+  build(broken) {
+    const W = this.W, H = this.H;
+    this.t = new Uint8Array(W * H); this.f = new Uint8Array(W * H);
+    this.decor = []; this.lamps = []; this.chunks = new Map(); this.breakables = []; this.gate = []; this.exit = [];
+    const set = (x, y, v, ft) => { if (x < 1 || y < 1 || x > W - 2 || y > H - 2) return; const i = y * W + x; this.t[i] = v; if (ft) this.f[i] = ft; };
+    const circ = (cx, cy, r, ft, amp = 1.8) => {
+      for (let y = Math.floor(cy - r - 2); y <= cy + r + 2; y++) for (let x = Math.floor(cx - r - 2); x <= cx + r + 2; x++) {
+        const n = (vnoise(x * .45, y * .45) - .5) * amp;
+        if (Math.hypot(x + .5 - cx, y + .5 - cy) < r + n) set(x, y, 1, ft);
+      }
+    };
+    const rock = (cx, cy, r) => { for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++) for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) if (Math.hypot(x + .5 - cx, y + .5 - cy) < r) set(x, y, 0); };
+    const rect = (x0, y0, x1, y1, v, ft) => { for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) set(x, y, v, ft); };
+    const path = (pts, w, ft) => {
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i], b = pts[i + 1], L = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        for (let s = 0; s <= L; s += .5) { const k = s / L; circ(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, w / 2, ft, .8); }
+      }
+    };
+    const crack = (id, cx, cy, r) => {
+      if (broken[id]) return;
+      const tiles = [];
+      for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++) for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
+        const i = y * W + x; if (Math.hypot(x + .5 - cx, y + .5 - cy) < r && this.t[i] === 1) { this.t[i] = 2; tiles.push(i); }
+      }
+      this.breakables.push({ id, tiles });
+    };
+
+    // Crash Site
+    circ(16, 74, 9, 1); circ(22, 79, 6, 1); circ(11, 80, 5, 1);
+    path([[23, 72], [30, 70], [36, 66], [42, 62]], 4, 2);
+    // Dust Flats
+    circ(50, 62, 11, 2); circ(60, 56, 9, 2); circ(44, 54, 7, 2); circ(62, 66, 6, 2);
+    rock(50, 60, 1.6); rock(57, 63, 1.3); rock(55, 54, 1.2); rock(43, 61, 1.1);
+    // Collapsed Hollow (secret, sealed by cracked rock)
+    path([[40, 52], [34, 48], [30, 45]], 3, 7); circ(26, 42, 5.5, 7);
+    // Road north
+    path([[58, 48], [59, 42], [61, 36]], 4.5, 2);
+    // Relay Outpost Kestrel
+    rect(47, 13, 80, 35, 1, 3);
+    rect(51, 16, 57, 21, 4); rect(60, 26, 62, 28, 4); rect(51, 27, 54, 30, 4); rect(65, 23, 66, 24, 4);
+    rect(70, 15, 78, 23, 4); rect(71, 16, 77, 22, 1, 3); rect(73, 23, 75, 23, 1, 3); // armoury with a door
+    // East gate road
+    path([[80, 24], [86, 24], [92, 25]], 4, 4);
+    // Open-Cut Quarry
+    circ(100, 26, 10, 4); circ(108, 19, 7, 4); circ(104, 34, 7, 4); circ(94, 20, 5, 4);
+    rock(98, 22, 1.5); rock(104, 29, 1.3); rock(108, 24, 1.2);
+    path([[114, 19], [120, 16]], 2.8, 4); circ(123, 14, 3, 4); // hidden nook
+    // Excavation Shaft
+    path([[104, 38], [105, 46], [107, 52], [110, 57], [114, 61], [118, 63]], 3.4, 5);
+    circ(108, 54, 3.2, 5, 1);
+    // The Deep Bore (boss arena) and the way onward
+    circ(130, 64, 12, 6, 1.2);
+    for (const a of [.85, 2.25, 4.0, 5.4]) { const tx = Math.round(130 + Math.cos(a) * 9), ty = Math.round(64 + Math.sin(a) * 9); rect(tx - 1, ty - 1, tx, ty, 4); }
+    path([[141, 64], [148, 64]], 3.4, 6);
+
+    crack('hollow', 35.5, 48.5, 2.4);
+    crack('nook', 118, 17.2, 2.1);
+    for (const x of [115, 116]) for (let y = 52; y <= 72; y++) { const i = y * W + x; if (this.t[i] === 1) { this.t[i] = 3; this.gate.push(i); } }
+    for (const x of [144, 145]) for (let y = 56; y <= 72; y++) { const i = y * W + x; if (this.t[i] === 1) { this.t[i] = 5; this.exit.push(i); } }
+    this.gid = new Int8Array(W * H).fill(-1); this.gateTiles = AREA_GATES.map(() => []);
+    AREA_GATES.forEach((gt, k) => {
+      const cells = gt.row ? Array.from({ length: gt.row.x1 - gt.row.x0 + 1 }, (_, j) => [gt.row.x0 + j, gt.row.y]) : Array.from({ length: gt.col.y1 - gt.col.y0 + 1 }, (_, j) => [gt.col.x, gt.col.y0 + j]);
+      for (const [x, y] of cells) { const i = y * W + x; if (this.t[i] === 1) { this.t[i] = 6; this.gid[i] = k; this.gateTiles[k].push(i); } }
+    });
+
+    // Light sources
+    for (const [x, y] of [[103, 41], [106.5, 47], [106, 52.5], [110.5, 55], [113, 59.5], [96, 15], [111, 31]]) this.lamps.push({ x: x * TILE, y: y * TILE });
+    for (let k = 0; k < 10; k++) { const a = k / 10 * TAU + .3; if (Math.abs(angDiff(a, Math.PI)) < .35 || Math.abs(angDiff(a, 0)) < .35) continue; this.lamps.push({ x: (130 + Math.cos(a) * 10.6) * TILE, y: (64 + Math.sin(a) * 10.6) * TILE }); }
+    this.lamps = this.lamps.filter(l => !this.solidPx0(l.x, l.y));
+
+    // Scatter decoration
+    const rng = mulberry(1234);
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+      const i = y * W + x; if (this.t[i] !== 1) continue;
+      const ft = this.f[i], r = rng(), px = (x + .15 + rng() * .7) * TILE, py = (y + .15 + rng() * .7) * TILE;
+      const D = k => this.decor.push({ x: px, y: py, k, s: rng() });
+      if (ft === 1 || ft === 2) { if (r < .05) D('pebble'); else if (r < .066) D('shrub'); else if (r < .071) D('bone'); else if (r < .075) D('crystal'); }
+      else if (ft === 3) { if (r < .04) D('oil'); else if (r < .06) D('bolt'); }
+      else if (ft === 4) { if (r < .08) D('pebble'); else if (r < .088) D('crystal'); }
+      else if (ft === 5) { if (r < .06) D('pebble'); else if (r < .09) D('crystal'); }
+      else if (ft === 7) { if (r < .08) D('crystal'); else if (r < .12) D('pebble'); }
+      else if (ft === 6) { if (r < .05) D('debris'); }
+    }
+  },
+  solidPx0(x, y) { const v = this.get(Math.floor(x / TILE), Math.floor(y / TILE)); return this.wallV(v); },
+
+  breakAt(tx, ty) {
+    const i = ty * this.W + tx, b = this.breakables.find(b => b.tiles.includes(i));
+    if (!b) return null;
+    for (const j of b.tiles) this.t[j] = 1;
+    this.breakables = this.breakables.filter(x => x !== b);
+    this.chunks.clear();
+    return b;
+  },
+
+  los(ax, ay, bx, by) {
+    const d = Math.hypot(bx - ax, by - ay), n = Math.ceil(d / 12);
+    for (let i = 1; i < n; i++) if (this.solidPx(ax + (bx - ax) * i / n, ay + (by - ay) * i / n)) return false;
+    return true;
+  },
+
+  // Push a circle {x,y,r} out of solid tiles. Returns true if it touched anything.
+  collide(o) {
+    let hit = false; const r = o.r;
+    for (let it = 0; it < 2; it++) {
+      const x0 = Math.floor((o.x - r) / TILE), x1 = Math.floor((o.x + r) / TILE), y0 = Math.floor((o.y - r) / TILE), y1 = Math.floor((o.y + r) / TILE);
+      for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) {
+        if (!this.solidAt(tx, ty)) continue;
+        const L = tx * TILE, T = ty * TILE, nx = clamp(o.x, L, L + TILE), ny = clamp(o.y, T, T + TILE);
+        const dx = o.x - nx, dy = o.y - ny, d2 = dx * dx + dy * dy;
+        if (d2 >= r * r) continue;
+        hit = true;
+        if (d2 > 1e-4) { const d = Math.sqrt(d2); o.x += dx / d * (r - d); o.y += dy / d * (r - d); }
+        else {
+          const pl = o.x - L, pr = L + TILE - o.x, pt = o.y - T, pb = T + TILE - o.y, m = Math.min(pl, pr, pt, pb);
+          if (m === pl) o.x = L - r; else if (m === pr) o.x = L + TILE + r; else if (m === pt) o.y = T - r; else o.y = T + TILE + r;
+        }
+      }
+    }
+    return hit;
+  },
+  move(o, dx, dy) {
+    const n = Math.max(1, Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 8)); let hit = false;
+    for (let i = 0; i < n; i++) { o.x += dx / n; o.y += dy / n; if (this.collide(o)) hit = true; }
+    return hit;
+  },
+
+  // ── Rendering
+  draw(g, x0, y0, w, h) {
+    const S = this.CH * TILE;
+    for (let cy = Math.floor(y0 / S); cy <= Math.floor((y0 + h) / S); cy++) for (let cx = Math.floor(x0 / S); cx <= Math.floor((x0 + w) / S); cx++) {
+      if (cx < 0 || cy < 0 || cx * S >= this.W * TILE || cy * S >= this.H * TILE) continue;
+      const key = cx + ',' + cy; let c = this.chunks.get(key);
+      if (!c) { c = this.renderChunk(cx, cy); this.chunks.set(key, c); if (this.chunks.size > 40) this.chunks.delete(this.chunks.keys().next().value); }
+      g.drawImage(c, cx * S, cy * S, S + .6, S + .6);
+    }
+  },
+  renderChunk(cx, cy) {
+    const S = this.CH * TILE, c = document.createElement('canvas'); c.width = c.height = S;
+    const g = c.getContext('2d'), x0 = cx * this.CH, y0 = cy * this.CH;
+    for (let ty = y0; ty < y0 + this.CH; ty++) for (let tx = x0; tx < x0 + this.CH; tx++) {
+      const px = (tx - x0) * TILE, py = (ty - y0) * TILE, v = this.get(tx, ty);
+      if (this.isFloorV(v)) this.drawFloor(g, tx, ty, px, py); else this.drawWall(g, tx, ty, px, py, v);
+    }
+    const L = x0 * TILE - 30, T = y0 * TILE - 30;
+    for (const d of this.decor) if (d.x > L && d.x < L + S + 60 && d.y > T && d.y < T + S + 60) { g.save(); g.translate(d.x - x0 * TILE, d.y - y0 * TILE); this.drawDecor(g, d); g.restore(); }
+    return c;
+  },
+  drawFloor(g, tx, ty, px, py) {
+    const ft = this.f[ty * this.W + tx] || 2, P = FLOOR_PAL[ft], h = hash2(tx, ty);
+    const n = (vnoise(tx / 5, ty / 5) - .5) * 26 + (h - .5) * 8;
+    g.fillStyle = rgb(P[0] + n, P[1] + n * .9, P[2] + n * .8); g.fillRect(px, py, TILE, TILE);
+    if (ft === 3) {
+      g.fillStyle = 'rgba(0,0,0,.22)';
+      if (tx % 3 === 0) g.fillRect(px, py, 1.5, TILE);
+      if (ty % 2 === 0) g.fillRect(px, py, TILE, 1.5);
+      g.fillStyle = 'rgba(255,255,255,.08)'; if (tx % 3 === 0 && ty % 2 === 0) { g.fillRect(px + 4, py + 4, 2, 2); g.fillRect(px + 26, py + 4, 2, 2); }
+      if (h < .12) { g.fillStyle = 'rgba(214,132,47,.35)'; g.fillRect(px, py + 13, TILE, 6); }
+    } else if (ft === 6) {
+      g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1;
+      for (let k = 4; k < TILE; k += 8) { g.beginPath(); g.moveTo(px + k, py); g.lineTo(px + k, py + TILE); g.stroke(); }
+      const d = Math.hypot(tx + .5 - 130, ty + .5 - 64);
+      if (Math.abs(d - 6) < .5 || Math.abs(d - 3) < .5) { g.fillStyle = 'rgba(255,150,70,.12)'; g.fillRect(px, py, TILE, TILE); }
+    } else {
+      for (let k = 0; k < 5; k++) {
+        const a = hash2(tx * 7 + k, ty * 13 - k), b = hash2(tx * 11 - k, ty * 5 + k * 3);
+        g.fillStyle = k % 2 ? 'rgba(0,0,0,.12)' : 'rgba(255,240,210,.10)';
+        g.fillRect(px + a * 30, py + b * 30, 1.5 + (k % 3), 1.5);
+      }
+    }
+    const up = this.get(tx, ty - 1), lf = this.get(tx - 1, ty), rt = this.get(tx + 1, ty);
+    if (this.wallV(up)) { const gr = g.createLinearGradient(0, py, 0, py + 16); gr.addColorStop(0, 'rgba(10,5,4,.45)'); gr.addColorStop(1, 'rgba(10,5,4,0)'); g.fillStyle = gr; g.fillRect(px, py, TILE, 16); }
+    if (this.wallV(lf)) { g.fillStyle = 'rgba(10,5,4,.18)'; g.fillRect(px, py, 6, TILE); }
+    if (this.wallV(rt)) { g.fillStyle = 'rgba(10,5,4,.12)'; g.fillRect(px + TILE - 5, py, 5, TILE); }
+  },
+  drawWall(g, tx, ty, px, py, v) {
+    const metal = v === 4, cracked = v === 2, below = this.get(tx, ty + 1), face = this.isFloorV(below);
+    let deep = true;
+    for (let dy = -1; dy <= 1 && deep; dy++) for (let dx = -1; dx <= 1; dx++) if (this.isFloorV(this.get(tx + dx, ty + dy))) { deep = false; break; }
+    const h = hash2(tx, ty), n = (vnoise(tx / 4, ty / 4) - .5) * 14;
+    g.fillStyle = metal ? rgb(40 + n, 46 + n, 54 + n) : deep ? rgb(28 + n * .5, 20 + n * .5, 18 + n * .5) : rgb(52 + n, 37 + n, 30 + n);
+    g.fillRect(px, py, TILE, TILE);
+    if (!deep && !metal) { g.fillStyle = 'rgba(255,220,180,.05)'; g.fillRect(px + h * 18, py + 4 + h * 10, 9, 5); }
+    if (metal && !deep) { g.fillStyle = 'rgba(255,255,255,.06)'; g.fillRect(px + 3, py + 3, TILE - 6, 2); }
+    if (face) {
+      const fh = 20, fy = py + TILE - fh;
+      g.fillStyle = metal ? rgb(72 + n, 82 + n, 92 + n) : cracked ? rgb(128 + n, 96 + n, 72 + n) : rgb(106 + n, 72 + n, 52 + n);
+      g.fillRect(px, fy, TILE, fh);
+      g.fillStyle = 'rgba(255,225,190,.16)'; g.fillRect(px, fy, TILE, 2);
+      g.fillStyle = 'rgba(0,0,0,.2)'; g.fillRect(px, fy + 7, TILE, 2); g.fillRect(px, fy + 14, TILE, 1.5);
+      if (metal) { g.fillStyle = '#d8842f'; g.fillRect(px, fy + 10, TILE, 3); }
+    }
+    for (const [dx, dy, x, y, w, hh] of [[0, -1, 0, 0, TILE, 2], [-1, 0, 0, 0, 2, TILE], [1, 0, TILE - 2, 0, 2, TILE]]) {
+      if (this.isFloorV(this.get(tx + dx, ty + dy))) { g.fillStyle = 'rgba(255,220,180,.14)'; g.fillRect(px + x, py + y, w, hh); }
+    }
+    if (cracked) {
+      g.strokeStyle = 'rgba(30,16,10,.8)'; g.lineWidth = 1.6; g.beginPath();
+      g.moveTo(px + 4 + h * 6, py + 6); g.lineTo(px + 14, py + 15); g.lineTo(px + 10, py + 22); g.lineTo(px + 18, py + 30);
+      g.moveTo(px + 14, py + 15); g.lineTo(px + 26, py + 12 + h * 6); g.stroke();
+      g.strokeStyle = 'rgba(255,230,200,.25)'; g.lineWidth = 1; g.beginPath(); g.moveTo(px + 15, py + 16); g.lineTo(px + 27, py + 13 + h * 6); g.stroke();
+    }
+  },
+  drawDecor(g, d) {
+    const s = d.s;
+    switch (d.k) {
+      case 'pebble': g.fillStyle = 'rgba(50,32,22,.55)'; g.beginPath(); g.ellipse(1, 2, 3 + s * 3, 2 + s * 2, s, 0, TAU); g.fill(); g.fillStyle = 'rgba(230,200,160,.35)'; g.beginPath(); g.ellipse(0, 0, 2 + s * 2, 1.5 + s, s, 0, TAU); g.fill(); break;
+      case 'shrub': g.strokeStyle = '#6b4a2c'; g.lineWidth = 1.3; g.beginPath(); for (let k = 0; k < 7; k++) { const a = k / 7 * TAU + s; g.moveTo(0, 0); g.lineTo(Math.cos(a) * (6 + s * 5), Math.sin(a) * (5 + s * 4)); } g.stroke(); break;
+      case 'bone': g.strokeStyle = 'rgba(236,224,200,.8)'; g.lineWidth = 2; g.beginPath(); for (let k = 0; k < 4; k++) { g.moveTo(-6 + k * 4, -5); g.quadraticCurveTo(-4 + k * 4, 0, -6 + k * 4, 5); } g.moveTo(-8, 0); g.lineTo(8, 0); g.stroke(); break;
+      case 'crystal': {
+        const gr = g.createRadialGradient(0, 0, 0, 0, 0, 18); gr.addColorStop(0, 'rgba(95,242,214,.3)'); gr.addColorStop(1, 'rgba(95,242,214,0)'); g.fillStyle = gr; g.fillRect(-18, -18, 36, 36);
+        for (let k = 0; k < 3; k++) { const a = -1.6 + (k - 1) * .5 + s * .3, L = 7 + k * 2 + s * 4; g.fillStyle = k === 1 ? '#8ff7e6' : '#2aa593'; g.beginPath(); g.moveTo(Math.cos(a - 1.6) * 2.5, Math.sin(a - 1.6) * 2.5); g.lineTo(Math.cos(a) * L, Math.sin(a) * L); g.lineTo(Math.cos(a + 1.6) * 2.5, Math.sin(a + 1.6) * 2.5); g.fill(); }
+        break; }
+      case 'oil': g.fillStyle = 'rgba(15,12,14,.35)'; g.beginPath(); g.ellipse(0, 0, 8 + s * 8, 5 + s * 4, s * 3, 0, TAU); g.fill(); break;
+      case 'bolt': g.fillStyle = '#7a8590'; g.fillRect(-3, -3, 6, 6); g.fillStyle = '#3a4048'; g.fillRect(-1, -1, 2, 2); break;
+      case 'debris': g.fillStyle = '#6e5246'; g.beginPath(); g.moveTo(-6, -2); g.lineTo(5 + s * 4, -4); g.lineTo(3, 4); g.fill(); g.fillStyle = 'rgba(255,200,150,.2)'; g.fillRect(-4, -3, 6, 1.5); break;
+    }
+  }
+};

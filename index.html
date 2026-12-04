@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Echoes — The Frontier</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: terse field manual of a frontier survey corps — dust, rust and signal.
+   IDEA: a rugged survey tablet; the game is the screen, menus are its panels.
+   PICTURE: the live game canvas fills the window; HUD and world are drawn on it.
+   COLOUR and TYPE: rock umber #1c1412, dust ochre #c08a4e, resonance teal #5ff2d6, danger red; Chakra Petch.
+   LAYOUT: full-bleed canvas, one centred panel at a time over a dimmed world. */
+:root{color-scheme:dark;--bg:#1c1412;--ink:#efe6d6;--dust:#c08a4e;--teal:#5ff2d6;--panel:rgba(28,20,18,.95);--line:rgba(239,230,214,.16)}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:16px/1.55 'Chakra Petch',system-ui,sans-serif;overflow:hidden}
+canvas{display:block;width:100vw;height:100vh;cursor:crosshair}
+.ov{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:16px;background:rgba(14,9,8,.72);z-index:5;overflow:auto}
+.ov.show{display:flex}
+#start{background:radial-gradient(ellipse at 70% 30%,#5a3a26 0%,#2a1c17 45%,#140e0d 100%)}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;max-width:780px;width:100%;padding:28px clamp(18px,4vw,40px);box-shadow:0 24px 70px rgba(0,0,0,.55);margin:auto}
+h1{font-size:clamp(44px,9vw,76px);line-height:1;margin:0;font-weight:700;text-wrap:balance}
+h2{font-size:30px;line-height:1.1;margin:0 0 6px}
+h3{font-size:17px;margin:20px 0 8px;color:var(--dust)}
+.sub{color:var(--dust);font-size:18px;margin:8px 0 16px}
+p{max-width:64ch}
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 18px;margin:16px 0 22px;font-size:15px}
+.keys div{display:flex;gap:10px;align-items:baseline}
+kbd{font:600 13px 'Chakra Petch',sans-serif;background:#2e231e;border:1px solid #4d3c33;border-bottom-width:3px;border-radius:4px;padding:1px 8px;color:#f6ead6;white-space:nowrap}
+button{font:600 16px 'Chakra Petch',sans-serif;min-height:44px;padding:8px 18px;border-radius:6px;border:1px solid var(--line);background:#30251f;color:var(--ink);cursor:pointer}
+button:hover:not(:disabled){background:#43342c}
+button:focus-visible{outline:2px solid var(--teal);outline-offset:2px}
+button.pri{background:var(--teal);color:#0c1a17;border-color:transparent}
+button.pri:hover:not(:disabled){background:#93f8e8}
+button:disabled{opacity:.38;cursor:default}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.row.spread{justify-content:space-between;margin:14px 0 4px}
+.row.end{margin-top:24px}
+.big{font-size:26px;font-weight:700}.big small{font-size:14px;font-weight:500;color:#b5a796}
+.attr{display:grid;grid-template-columns:auto 1fr auto;gap:8px 16px;align-items:center;margin:12px 0}
+.attr small{color:var(--teal);margin-left:4px}
+.slot{display:grid;grid-template-columns:60px 1fr;gap:10px;align-items:center;margin:6px 0}
+.muted{color:#b5a796;font-size:15px}
+.note{font-size:13px;color:#9c8f80;margin:16px 0 0}
+.vol{display:flex;gap:14px;align-items:center;margin:0 0 20px;font-size:15px}.vol input{width:min(260px,100%);accent-color:var(--teal);height:44px}
+.perks{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px;margin-top:16px}
+.perk{display:flex;flex-direction:column;align-items:flex-start;gap:6px;text-align:left;padding:16px;min-height:120px;background:#2e231e;border-color:rgba(95,242,214,.35)}
+.perk b{font-size:19px;color:var(--teal)}.perk span{font-weight:500;color:#d8ccb8;font-size:15px;line-height:1.4}
+.perk:hover{background:#3b2d26}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:12px;margin:18px 0 24px}
+.stats div{border-top:2px solid var(--dust);padding-top:8px}.stats b{display:block;font-size:26px}.stats span{color:#b5a796;font-size:14px}
+@media(max-width:600px){.attr{grid-template-columns:1fr auto}.attr .muted{grid-column:1/-1;order:3;margin-top:-6px}.slot{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="Echoes game view"></canvas>
+
+<div id="start" class="ov show"><div class="panel">
+  <h1>Echoes</h1>
+  <p class="sub">Region 1 · The Frontier</p>
+  <p>Your survey pod came down hard on the plateau. Something under the old mine is resonating. Cross the Dust Flats, get through Relay Outpost Kestrel and the quarry, and silence what waits in the Deep Bore.</p>
+  <div class="keys"></div>
+  <div class="row"><button class="pri" id="bNew">Begin</button><button id="bCont" hidden>Continue</button></div>
+  <p class="note">Keyboard and mouse. Progress saves in this browser whenever you rest at a Resonance Station.</p>
+</div></div>
+
+<div id="station" class="ov"><div class="panel" id="stBody"></div></div>
+
+<div id="reader" class="ov"><div class="panel"><h2 id="rdT"></h2><p id="rdB"></p><div class="row end"><button class="pri" id="rdX">Close</button></div></div></div>
+
+<div id="pause" class="ov"><div class="panel">
+  <h2>Paused</h2>
+  <p class="muted">Red ground shows where an attack will land — dodge out of it; dodging gives no invulnerability. Shockwave rings have gaps: stand in one. Gates open once an area is cleared. Break an enemy’s poise, then press F for a finisher.</p>
+  <div class="keys"></div>
+  <label class="vol" for="musicVol"><span>Music volume</span><input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.6"></label>
+  <div class="row"><button class="pri" id="bResume">Resume</button><button id="bRestart">Start over</button></div>
+  <p class="note"><a href="stats.html" style="color:var(--teal)">Internal stats and balance data</a></p>
+</div></div>
+
+<div id="perk" class="ov"><div class="panel" id="perkBody"></div></div>
+
+<div id="end" class="ov"><div class="panel" id="endBody"></div></div>
+
+<script src="js/core.js"></script>
+<script src="js/music.js"></script>
+<script src="js/data.js"></script>
+<script src="js/world.js"></script>
+<script src="js/player.js"></script>
+<script src="js/enemies.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>
