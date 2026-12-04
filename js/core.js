@@ -34,9 +34,9 @@ const Input = {
   init(cv) {
     addEventListener('keydown', e => {
       const a = this.KEY[e.code]; if (!a) return;
+      if (a === 'pause') { e.preventDefault(); if (!e.repeat) G.onPauseKey && G.onPauseKey(); return; }
+      if (G.uiOpen) return; // menus keep Tab, Space and the arrow keys for buttons and sliders
       e.preventDefault();
-      if (a === 'pause') { if (!e.repeat) G.onPauseKey && G.onPauseKey(); return; }
-      if (G.uiOpen) return;
       if (this.COMBO[a]) { if (!e.repeat && !this.held[a]) this.held[a] = { t: now(), fired: false }; return; }
       if (!e.repeat) this.press(a); else this.down[a] = true;
     });
@@ -104,8 +104,6 @@ const Sfx = {
       case 'dodge': this.noise(.18, .1, 700, .6); break;
       case 'perfect': this.tone(600, .35, 'sine', .1, 1300); break;
       case 'shot': this.tone(900, .09, 'square', .05, 300); this.noise(.05, .1, 3000, 1); break;
-      case 'reload': this.tone(300, .05, 'square', .05); this.tone(520, .05, 'square', .05, 0, .3); break;
-      case 'block': this.tone(500, .1, 'triangle', .1, 350); this.noise(.06, .12, 2500, 2); break;
       case 'break': this.tone(120, .5, 'sawtooth', .12, 40); this.noise(.4, .25, 500, .6); break;
       case 'heal': this.tone(500, .5, 'sine', .07, 900); break;
       case 'pickup': this.tone(700, .1, 'triangle', .08); this.tone(1050, .15, 'triangle', .08, 0, .08); break;
@@ -122,6 +120,8 @@ const Sfx = {
       case 'ability': this.tone(400, .3, 'triangle', .09, 1200); break;
       case 'charge': this.tone(60, .7, 'sawtooth', .12, 120); break;
       case 'discharge': this.tone(1600, .6, 'sawtooth', .07, 200); this.noise(.5, .25, 1800, .5); break;
+      case 'chargeup': this.tone(500, .12, 'triangle', .06, 1400); break;
+      case 'bigshot': this.tone(1400, .25, 'sawtooth', .08, 160); this.noise(.18, .22, 2400, .8); break;
       case 'roar': this.tone(55, 1.4, 'sawtooth', .16, 90); this.noise(1.2, .2, 400, .4); break;
     }
   }

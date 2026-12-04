@@ -4,14 +4,13 @@ class Player {
   constructor(x, y) {
     this.x = x; this.y = y; this.r = 12; this.vx = 0; this.vy = 0; this.face = -Math.PI / 2; this.aim = this.face;
     this.state = 'free'; this.t = 0; this.hp = this.maxHp; this.st = this.maxSt; this.res = 0;
-    this.stDelay = 0; this.exhaust = 0; this.iframe = false; this.iframeT = 0; this.hyper = false; this.blocking = false; this.sprinting = false;
+    this.stDelay = 0; this.exhaust = 0; this.iframe = false; this.iframeT = 0; this.hyper = false;
     this.combo = 0; this.comboT = 0; this.comboIdx = 0; this.atk = null; this.hitSet = null; this.charge = 0; this.chargeHold = false;
     this.fireCd = 0; this.slowT = 0; this.flash = 0;
-    this.lock = null; this.dodgeDir = 0; this.walk = 0; this.activeFired = false; this.mv = { x: 0, y: 0, l: 0 }; this.closeCall = 0; this.isCounter = false; this.chainMul = 1;
+    this.lock = null; this.dodgeDir = 0; this.walk = 0; this.activeFired = false; this.mv = { x: 0, y: 0, l: 0 }; this.closeCall = 0; this.isCounter = false; this.frenzyT = 0; this.shotHold = null;
   }
-  get maxHp() { return PLAYER.hp + G.save.lv.vit * PLAYER.hpPerVit + (G.perk('vigor') ? 25 : 0); }
-  get reachMul() { return G.perk('reach') ? 1.25 : 1; }
-  abCost() { return Math.round(this.weapon.ability.cost * (G.perk('resonant') ? .7 : 1)); }
+  get maxHp() { return PLAYER.hp + G.save.lv.vit * PLAYER.hpPerVit; }
+  abCost() { return this.weapon.ability.cost; }
   get maxSt() { return PLAYER.st + G.save.lv.end * PLAYER.stPerEnd; }
   get strMul() { return 1 + G.save.lv.str * PLAYER.dmgPerStr; }
   get wkey() { return G.save.slots[G.save.active]; }
@@ -25,8 +24,8 @@ class Player {
 
   update(dt) {
     const I = Input;
-    this.t += dt;
-    for (const k of ['flash', 'fireCd', 'slowT', 'exhaust', 'iframeT', 'closeCall']) if (this[k] > 0) this[k] -= dt;
+    this.t += dt * (this.state === 'attack' && this.frenzyT > 0 ? 1.3 : 1); // Frenzy: faster swings
+    for (const k of ['flash', 'fireCd', 'slowT', 'exhaust', 'iframeT', 'closeCall', 'frenzyT']) if (this[k] > 0) this[k] -= dt;
     if (this.comboT > 0) { this.comboT -= dt; if (this.comboT <= 0) this.combo = 0; }
     if (this.lock && (this.lock.dead || this.lock.dormant || dist(this, this.lock) > 560)) this.lock = null;
     if (this.state === 'dead') { this.vx *= .9; this.vy *= .9; return; }
@@ -39,7 +38,7 @@ class Player {
     else if (I.mouse.last > 0) this.aim = Math.atan2(G.mouseW.y - this.y, G.mouseW.x - this.x); // once the mouse is used, it always aims
     else if (ml) this.aim = Math.atan2(my, mx);
 
-    this.iframe = this.iframeT > 0; this.hyper = false; this.blocking = false; this.sprinting = false;
+    this.iframe = this.iframeT > 0; this.hyper = false;
     let tv = null;
     switch (this.state) {
       case 'free': {
@@ -85,13 +84,14 @@ class Player {
         break;
       case 'finisher': this.updFinisher(dt); break;
     }
+    if (this.state === 'free' || this.state === 'drec' || this.state === 'hurt' || this.state === 'dodge') this.fireInput(dt);
     if (tv) { const k = 1 - Math.exp(-22 * dt); this.vx = lerp(this.vx, tv.x, k); this.vy = lerp(this.vy, tv.y, k); }
     else if (this.state !== 'dodge') { const k = Math.exp(-9 * dt); this.vx *= k; this.vy *= k; }
     World.move(this, this.vx * dt, this.vy * dt);
     const spd = Math.hypot(this.vx, this.vy); if (spd > 30) this.walk += dt * spd / 28;
 
     if (this.stDelay > 0) this.stDelay -= dt;
-    else if (!this.blocking && !this.sprinting && this.state !== 'dodge') this.st = Math.min(this.maxSt, this.st + PLAYER.stRegen * dt);
+    else if (this.state !== 'dodge') this.st = Math.min(this.maxSt, this.st + PLAYER.stRegen * dt);
   }
 
   actions(limited) {
@@ -105,7 +105,6 @@ class Player {
       return true;
     }
     if (I.peek('heavy') && this.canSpend()) { I.take('heavy'); this.startAttack('heavy'); return true; }
-    if (I.take('fire')) this.shoot(); // you can shoot straight out of a dodge
     if (limited) return false;
     if (I.take('heal')) {
       if (S.inj > 0 && this.hp < this.maxHp) { this.state = 'heal'; this.t = 0; return true; }
@@ -130,7 +129,9 @@ class Player {
     this.state = 'dodge'; this.t = 0; this.atk = null; this.queued = null;
     // chained dodges get more expensive: 18, 29, 40, 50…
     this.dchain = G.time - (this.lastDodge ?? -9) < PLAYER.chainWindow ? (this.dchain || 0) + 1 : 0; this.lastDodge = G.time;
-    this.useSt(PLAYER.dodgeCost * (1 + PLAYER.chainMul * this.dchain) * (G.perk('feet') ? .7 : 1)); this.stDelay = Math.max(this.stDelay, PLAYER.dodgeDelay);
+    this.lastDodgeCost = Math.min(this.st, PLAYER.dodgeCost * (1 + PLAYER.chainMul * this.dchain)); this.deadeyeUsed = false;
+    this.useSt(PLAYER.dodgeCost * (1 + PLAYER.chainMul * this.dchain)); this.stDelay = Math.max(this.stDelay, PLAYER.dodgeDelay);
+    if (G.perk('after')) G.spawnDecoy(this);
     if (this.dchain >= 2) G.toastOnce('dchain', 'Back-to-back dodges cost more stamina each time.');
     Sfx.play('dodge');
   }
@@ -142,11 +143,10 @@ class Player {
       a = W.light[this.combo % W.light.length]; this.comboIdx = this.combo; this.combo = (this.combo + 1) % W.light.length;
     } else if (kind === 'heavy') { a = W.heavy; this.combo = 0; this.comboIdx = 0; }
     else { a = spec; this.comboIdx = 0; }
-    this.chainMul = kind === 'light' && G.perk('momentum') ? 1 + .15 * this.comboIdx : 1;
     this.isCounter = kind === 'dstrike' && this.closeCall > 0; if (this.isCounter) this.closeCall = 0;
     this.atk = Object.assign({ kind }, a); this.state = 'attack'; this.t = 0; this.hitSet = new Set();
     this.charge = 0; this.chargeHold = kind === 'heavy' && !!a.charge; this.activeFired = false; this.comboT = 0;
-    this.face = this.aim; this.target = this.laneTarget(a); this.useSt(a.st || 0);
+    this.face = this.aim; this.target = this.laneTarget(a); this.useSt(this.frenzyT > 0 ? 0 : a.st || 0);
     if (a.w >= .3) for (const e of G.enemies) if (e.d.agile && !e.dead && dist(this, e) < (a.reach || a.radius) + e.r + 70) e.threat();
   }
 
@@ -184,13 +184,17 @@ class Player {
       this.vx = Math.cos(this.face) * L; this.vy = Math.sin(this.face) * L;
     }
     Sfx.play(a.kind === 'light' || a.kind === 'dstrike' ? 'swing' : 'heavy');
-    if (a.kind === 'heavy' && G.perk('shock')) G.waves.push({ owner: 'p', x: this.x, y: this.y, r: 20, max: 170, speed: 420, thick: 16, dmg: 14, stg: 20, hitSet: new Set(), col: '#ffd9a8' });
+    if (a.kind === 'light' && this.comboIdx === W.light.length - 1 && G.perk('arc')) { // Arc Thrust: the chain's last hit throws a slash
+      const f = this.face;
+      G.projs.push({ x: this.x + Math.cos(f) * 24, y: this.y + Math.sin(f) * 24, vx: Math.cos(f) * 760, vy: Math.sin(f) * 760, r: 14, life: .34, owner: 'p', slash: true, melee: true,
+        dmg: a.dmg * this.strMul * .8, stg: a.stg * .6, pen: W.armorPen, col: W.col, hitSet: new Set(this.target ? [this.target] : []) });
+    }
     const ox = this.x + Math.cos(this.face) * (a.offset || 0), oy = this.y + Math.sin(this.face) * (a.offset || 0);
     if (a.quake) { G.shake(a.kind === 'ability' ? 10 : 7); G.ring(ox, oy, a.radius, '#ffd9a8'); G.burst(ox, oy, 18, '#b08a60', 220, 3, .6); Sfx.play('slam'); }
     // cracked rock: heavy blows, kinetic weapons and abilities break it
     const heavyish = a.kind !== 'light' || W.kinetic, pts = [];
     if (a.aoe) { for (let k = 0; k < 12; k++) pts.push([ox + Math.cos(k / 12 * TAU) * a.radius * .8, oy + Math.sin(k / 12 * TAU) * a.radius * .8]); pts.push([ox, oy]); }
-    else for (const f of [.45, .8, 1.05]) pts.push([this.x + Math.cos(this.face) * a.reach * this.reachMul * f, this.y + Math.sin(this.face) * a.reach * this.reachMul * f]);
+    else for (const f of [.45, .8, 1.05]) pts.push([this.x + Math.cos(this.face) * a.reach * f, this.y + Math.sin(this.face) * a.reach * f]);
     for (const [px, py] of pts) {
       const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
       if (World.get(tx, ty) !== 2) continue;
@@ -210,15 +214,20 @@ class Player {
       else {
         const dx = e.x - this.x, dy = e.y - this.y, fx = Math.cos(this.face), fy = Math.sin(this.face);
         const along = dx * fx + dy * fy, side = Math.abs(dx * fy - dy * fx);
-        hit = along > -e.r * .5 && along <= a.reach * this.reachMul + e.r && side <= a.width / 2 + e.r;
+        hit = along > -e.r * .5 && along <= a.reach + e.r && side <= a.width / 2 + e.r;
       }
       const ea = angTo(e, this); // line of sight to the enemy's near edge, not its centre
       if (!hit || !World.los(this.x, this.y, e.x + Math.cos(ea) * e.r * .8, e.y + Math.sin(ea) * e.r * .8)) continue;
       this.hitSet.add(e);
-      const ctr = this.isCounter ? (G.perk('counter') ? 3 : 2) : 1, brk = G.perk('breaker') ? 1.3 : 1;
-      e.takeHit({ dmg: a.dmg * this.strMul * cm * ctr * this.chainMul, stg: a.stg * cm * brk * (this.isCounter ? 1.5 : 1), kinetic: !!W.kinetic, pen: W.armorPen, from: this, fast: !!W.fast, backstab: !!a.rift });
+      const ctr = this.isCounter ? 2 : 1, marked = e.markT > 0; // Mark: the next melee hit on a marked enemy lands hard
+      const blow = { dmg: a.dmg * this.strMul * cm * ctr * (marked ? 1.5 : 1), stg: a.stg * cm * (this.isCounter ? 1.5 : 1) + (marked ? e.d.poise * .35 : 0), kinetic: !!W.kinetic, pen: W.armorPen, from: this, fast: !!W.fast, backstab: !!a.rift };
+      if (marked) { e.markT = 0; G.num(e.x, e.y - e.r - 40, 'Marked', '#ffd27a'); G.ring(e.x, e.y, e.r + 12, '#ffd27a'); }
+      e.takeHit(blow);
+      if (this.isCounter && G.perk('echo')) G.echoes.push({ t: .3, e, x: this.x, y: this.y, face: this.face, w: this.wkey, reach: a.reach || 60, hit: Object.assign({}, blow, { from: { x: this.x, y: this.y } }) });
       this.res = Math.min(100, this.res + (a.kind === 'light' ? 3 : 6) + (this.isCounter ? 12 : 0));
-      if (this.isCounter) { G.num(e.x, e.y - e.r - 26, 'Counter', '#7ff7e4'); G.hitstop = .11; Sfx.play('core'); G.ring(e.x, e.y, e.r + 16, '#7ff7e4'); }
+      if (this.isCounter) {
+        G.num(e.x, e.y - e.r - 26, 'Counter', '#7ff7e4'); G.hitstop = .11; Sfx.play('core'); G.ring(e.x, e.y, e.r + 16, '#7ff7e4');
+      }
       G.hitstop = Math.max(G.hitstop, a.kind === 'light' ? .045 : .085);
     }
   }
@@ -230,7 +239,7 @@ class Player {
     for (const e of G.enemies) {
       if (e.dead || e.dormant) continue;
       const dx = e.x - this.x, dy = e.y - this.y, along = dx * fx + dy * fy, side = Math.abs(dx * fy - dy * fx);
-      if (along > 0 && along < a.reach * this.reachMul + e.r + 60 && side <= a.width / 2 + e.r && along < bd) { bd = along; best = e; }
+      if (along > 0 && along < a.reach + e.r + 60 && side <= a.width / 2 + e.r && along < bd) { bd = along; best = e; }
     }
     return best;
   }
@@ -239,13 +248,14 @@ class Player {
     const W = this.weapon, ab = W.ability;
     let tgt = null;
     if (ab.rift) {
-      tgt = this.lock;
+      // the locked target only counts when it is in reach and in sight, like any other
+      const L = this.lock; tgt = L && dist(this, L) < 320 && World.los(this.x, this.y, L.x, L.y) ? L : null;
       if (!tgt) { let best = 280; for (const e of G.enemies) { if (e.dead || e.dormant) continue; const d = dist(this, e); if (d < best && World.los(this.x, this.y, e.x, e.y)) { best = d; tgt = e; } } }
       if (!tgt) { G.toast('Rift Step needs an enemy within reach', 1.2); return false; }
       const off = tgt.r + this.r + 8; let nx = 0, ny = 0, ok = false;
       for (const o of [0, .6, -.6, 1.2, -1.2, Math.PI]) {
         const a = tgt.face + Math.PI + o; nx = tgt.x + Math.cos(a) * off; ny = tgt.y + Math.sin(a) * off;
-        if (!World.solidPx(nx, ny) && World.los(tgt.x, tgt.y, nx, ny)) { ok = true; break; }
+        if (!World.solidPx(nx, ny) && World.los(tgt.x, tgt.y, nx, ny) && World.los(this.x, this.y, nx, ny)) { ok = true; break; }
       }
       if (!ok) { G.toast('No room to step', 1); return false; }
       G.ghost(this); G.burst(this.x, this.y, 12, '#cdb8ff', 160, 2, .4);
@@ -259,26 +269,55 @@ class Player {
     return true;
   }
 
-  shoot() {
+  // E: a tap fires. With Overcharge, fire on release, and holding past PISTOL.chargeT fires a charged shot.
+  fireInput(dt) {
+    const I = Input;
+    if (!G.perk('overcharge')) { if (I.take('fire')) this.shoot(false); return; }
+    if (I.take('fire')) this.shotHold = 0;
+    if (this.shotHold == null) return;
+    if (I.down.fire) {
+      const was = this.shotHold; this.shotHold += dt;
+      if (was < PISTOL.chargeT && this.shotHold >= PISTOL.chargeT) { Sfx.play('chargeup'); G.ring(this.x, this.y, 22, '#8ff7ff'); }
+    } else { const over = this.shotHold >= PISTOL.chargeT; this.shotHold = null; this.shoot(over); }
+  }
+  shoot(over) {
     if (this.fireCd > 0) return;
-    if (G.save.ammo <= 0) { Sfx.play('empty'); G.toast('Out of pulse rounds — rest at a station or find a cache', 1.4); return; }
-    this.face = this.aim; const a = this.aim + rand(-.03, .03);
-    G.projs.push({ x: this.x + Math.cos(a) * 16, y: this.y + Math.sin(a) * 16, vx: Math.cos(a) * PISTOL.speed, vy: Math.sin(a) * PISTOL.speed, r: 4, life: PISTOL.life, owner: 'p', dmg: PISTOL.dmg, stg: PISTOL.stg, col: '#8ff7ff' });
-    G.save.ammo--; this.fireCd = PISTOL.cd; this.slowT = .22; this.muzzle = .06; Sfx.play('shot');
+    const S = G.save, cost = over ? PISTOL.overCost : 1;
+    if (S.ammo <= 0) { Sfx.play('empty'); G.toast('Out of pulse rounds — rest at a station or find a cache', 1.4); return; }
+    if (over && S.ammo < cost) over = false; // not enough for a charged shot: fire a plain one
+    const tri = this.state === 'dodge' && G.perk('deadeye') && !this.deadeyeUsed; // Deadeye: three for one, mid-dodge
+    if (tri) { this.deadeyeUsed = true; G.slowT = Math.max(G.slowT, .35); G.num(this.x, this.y - 30, 'Deadeye', '#8ff7ff'); }
+    if (this.state === 'free') this.face = this.aim;
+    for (const off of tri ? [-.1, 0, .1] : [0]) {
+      const a = this.aim + off + rand(-.03, .03), sp = over ? 1300 : PISTOL.speed;
+      G.projs.push({ x: this.x + Math.cos(a) * 16, y: this.y + Math.sin(a) * 16, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, owner: 'p', bullet: true,
+        r: over ? 7 : 4, life: over ? .7 : PISTOL.life, dmg: over ? PISTOL.overDmg : PISTOL.dmg, stg: over ? PISTOL.overStg : PISTOL.stg, stgPct: over ? PISTOL.overPoise : 0,
+        hitSet: over ? new Set() : null, col: over ? '#d8ffff' : '#8ff7ff' });
+    }
+    S.ammo -= over ? PISTOL.overCost : 1; this.fireCd = PISTOL.cd; this.slowT = .22; this.muzzle = .06; Sfx.play(over ? 'bigshot' : 'shot');
+    if (over) G.shake(4);
   }
 
-  startFinisher(e) { this.state = 'finisher'; this.t = 0; this.fin = e; this.face = angTo(this, e); this.finDone = false; this.iframeT = .8; this.atk = null; }
+  startFinisher(e) {
+    this.state = 'finisher'; this.t = 0; this.fin = e; this.face = angTo(this, e); this.finDone = false; this.iframeT = .8; this.atk = null;
+    this.finSp = Math.max(260, (dist(this, e) - e.r - this.r - 8) / .22); // Executioner's Leap: close the gap in time
+  }
   updFinisher(dt) {
     const e = this.fin; this.vx *= .8; this.vy *= .8;
-    if (this.t < .3 && dist(this, e) > e.r + this.r + 8) { const a = angTo(this, e); this.vx = Math.cos(a) * 260; this.vy = Math.sin(a) * 260; }
+    if (!this.finDone && e.dead) { this.state = 'free'; this.t = 0; this.fin = null; return; } // something else killed it first
+    if (this.t < .3 && dist(this, e) > e.r + this.r + 8) { const a = angTo(this, e); this.vx = Math.cos(a) * this.finSp; this.vy = Math.sin(a) * this.finSp; if (this.finSp > 300) G.ghost(this); }
     if (!this.finDone && this.t >= .32) {
       this.finDone = true;
-      const dmg = (e.d.boss ? 90 + e.maxHp * .04 : e.d.mini ? 70 + e.maxHp * .08 : Math.max(60, e.maxHp * .45)) * (G.perk('exec') ? 1.5 : 1);
+      const dmg = e.d.boss ? 90 + e.maxHp * .04 : e.d.mini ? 70 + e.maxHp * .08 : Math.max(60, e.maxHp * .45);
       e.takeFinisher(dmg * this.strMul);
-      // finishers feed the pistol (and Executioner heals)
-      const S = G.save, add = Math.min(PISTOL.finisherAmmo * (G.perk('scav') ? 2 : 1), G.ammoMax() - S.ammo);
+      // finishers feed the pistol
+      const S = G.save, add = Math.min(PISTOL.finisherAmmo, G.ammoMax() - S.ammo);
       if (add > 0) { S.ammo += add; G.num(this.x, this.y - 36, `+${add} rounds`, '#8ff7ff'); }
-      if (G.perk('exec')) { this.hp = Math.min(this.maxHp, this.hp + 12); G.num(this.x, this.y - 22, '+12', '#7ff7e4'); }
+      if (G.perk('shatter')) { // the finisher blows outward and cracks everything nearby
+        G.waves.push({ owner: 'p', x: e.x, y: e.y, r: e.r, max: e.r + 150, speed: 520, thick: 20, dmg: 22, stg: 10, stgPct: .45, hitSet: new Set([e]), col: '#ffd9a8' });
+        G.burst(e.x, e.y, 30, '#ffd9a8', 340, 3, .6); G.shake(14);
+      }
+      if (G.perk('frenzy')) { this.frenzyT = 5; G.num(this.x, this.y - 50, 'Frenzy', '#ff9a3c'); Sfx.play('ability'); }
       G.toastOnce('finammo', 'Finishers refill pulse rounds — spend them on interrupting wind-ups.');
       this.res = Math.min(100, this.res + 15); G.hitstop = .14; G.shake(10); Sfx.play('finisher');
     }
@@ -318,6 +357,7 @@ class Player {
     g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(0, 7, 14, 7, 0, 0, TAU); g.fill();
     if (this.state === 'dodge') g.scale(1.08, .9);
     g.rotate(this.face);
+    if (this.frenzyT > 0) { const gr = g.createRadialGradient(0, 0, 6, 0, 0, 30); gr.addColorStop(0, `rgba(255,140,60,${.25 + .15 * Math.sin(G.time * 20)})`); gr.addColorStop(1, 'rgba(255,140,60,0)'); g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 30, 0, TAU); g.fill(); }
     // charge glow
     if (this.state === 'attack' && this.charge > 0) { g.fillStyle = `rgba(255,220,160,${.15 + .25 * this.charge / (this.atk.charge || 1)})`; g.beginPath(); g.arc(0, 0, 24, 0, TAU); g.fill(); }
     // legs
@@ -332,6 +372,10 @@ class Player {
     g.fillStyle = '#7ff7e4'; g.fillRect(4, -3.5, 3, 7);
     if (this.muzzle > 0) { this.muzzle -= 1 / 60; g.fillStyle = '#c8ffff'; g.beginPath(); g.arc(18, 6, 5, 0, TAU); g.fill(); }
     g.restore();
+    if (this.shotHold != null && this.shotHold > .08) { // Overcharge: the ring fills as the shot charges
+      const k = Math.min(1, this.shotHold / PISTOL.chargeT); g.strokeStyle = k >= 1 ? '#d8ffff' : 'rgba(143,247,255,.7)'; g.lineWidth = k >= 1 ? 3 : 2;
+      g.beginPath(); g.arc(this.x, this.y, 30, -Math.PI / 2, -Math.PI / 2 + TAU * k); g.stroke();
+    }
     if (this.closeCall > 0) { g.strokeStyle = `rgba(127,247,228,${.5 + .5 * Math.sin(G.time * 30)})`; g.lineWidth = 2.5; g.beginPath(); g.arc(this.x, this.y, 24, 0, TAU); g.stroke(); }
     if (this.state === 'heal') { g.strokeStyle = '#5ff2d6'; g.lineWidth = 3; g.beginPath(); g.arc(this.x, this.y, 20, -Math.PI / 2, -Math.PI / 2 + TAU * this.t / PLAYER.healTime); g.stroke(); }
   }

@@ -49,7 +49,8 @@ const WEAPONS = {
   }
 };
 
-const PISTOL = { name: 'Pulse Pistol', dmg: 9, stg: 14, speed: 950, life: .6, cd: .26, max: 24, finisherAmmo: 4 }; // no magazine: one small pool, refilled by finishers and stations
+const PISTOL = { name: 'Pulse Pistol', dmg: 9, stg: 14, speed: 950, life: .6, cd: .26, max: 24, finisherAmmo: 4,
+  chargeT: .6, overCost: 2, overDmg: 26, overStg: 20, overPoise: .5 }; // no magazine: one small pool, refilled by finishers and stations
 
 // red: true → a big committed attack: its aim locks just before it lands. Every attack shows a red ground zone; get out of it.
 const ENEMY_DEFS = {
@@ -134,20 +135,28 @@ const PACE = { move: .75, windup: 1.25, lunge: .8, hp: 1.2 }; // hp: every enemy
 for (const d of Object.values(ENEMY_DEFS)) { d.speed *= PACE.move; d.hp = Math.round(d.hp * PACE.hp); for (const k of d.attacks.concat(d.phase2 ? d.phase2.attacks : [])) for (const s of (k.steps || [k])) { s.w *= PACE.windup; if (s.lunge) s.lunge *= PACE.lunge; } }
 for (const k of Object.values(EXC)) for (const s of (k.steps || [k])) { s.w *= PACE.windup; if (s.lunge) s.lunge *= PACE.lunge; }
 
-// ── Upgrades offered (three at a time) whenever you defeat a mini-boss or the Excavator
-const PERKS = [
-  { id: 'feet', name: 'Light Feet', desc: 'Dodges cost 30% less stamina.' },
-  { id: 'reach', name: 'Long Reach', desc: 'Thrusts reach 25% further.' },
-  { id: 'shock', name: 'Aftershock', desc: 'Heavy attacks send out a shockwave that hits everything around you.' },
-  { id: 'exec', name: 'Executioner', desc: 'Finishers deal 50% more damage and heal you for 12.' },
-  { id: 'counter', name: 'Riposte', desc: 'Counter-strikes after a close call deal triple damage instead of double.' },
-  { id: 'pockets', name: 'Deep Pockets', desc: 'Carry one more medical injector.' },
-  { id: 'scav', name: 'Scavenger', desc: 'Finishers refill twice as many pulse rounds, and you carry up to 36.' },
-  { id: 'momentum', name: 'Momentum', desc: 'Each hit in a light chain deals 15% more than the last.' },
-  { id: 'vigor', name: 'Vigor', desc: '+25 maximum health.' },
-  { id: 'resonant', name: 'Resonant', desc: 'Weapon abilities cost 30% less Resonance.' },
-  { id: 'breaker', name: 'Breaker', desc: 'Your attacks deal 30% more stagger, so finishers come sooner.' }
+// ── Skill tree. Each mini-boss and the Excavator grants one skill point, spent at the tree (opened after
+// the kill, or from any Resonance Station). Three branches; a node needs the one above it in its branch.
+const BRANCHES = [
+  { id: 'blade', name: 'Blade', blurb: 'The chain and the finisher' },
+  { id: 'motion', name: 'Motion', blurb: 'Dodge and counter' },
+  { id: 'pistol', name: 'Pistol', blurb: 'Shoot occasionally — make it count' }
 ];
+const PERKS = [
+  { id: 'arc', branch: 'blade', tier: 1, name: 'Arc Thrust', desc: 'The last hit of a light chain sends an energy slash forward that hits the enemy behind the first.' },
+  { id: 'shatter', branch: 'blade', tier: 2, name: 'Shatter', desc: 'Finishers explode, damaging everything around and pushing it toward broken.' },
+  { id: 'leap', branch: 'blade', tier: 3, name: "Executioner's Leap", desc: 'Finish a broken enemy from three times as far: you dash in.' },
+  { id: 'frenzy', branch: 'blade', tier: 4, name: 'Frenzy', desc: 'For 5 seconds after a finisher, attack 30% faster and attacks cost no stamina.' },
+  { id: 'after', branch: 'motion', tier: 1, name: 'Afterimage', desc: 'Each dodge leaves an echo of you for a second. Enemies may go for it; it bursts when struck.' },
+  { id: 'slip', branch: 'motion', tier: 2, name: 'Slipstream', desc: 'A close call slows time for a moment and refunds the dodge’s stamina.' },
+  { id: 'echo', branch: 'motion', tier: 3, name: 'Echo Strike', desc: 'Your echo repeats every counter-strike 0.3 seconds later.' },
+  { id: 'undertow', branch: 'motion', tier: 4, name: 'Undertow', desc: 'Dodge through a gap in a shockwave ring to send out a ring of your own.' },
+  { id: 'overcharge', branch: 'pistol', tier: 1, name: 'Overcharge', desc: 'Hold E to charge a piercing shot (2 rounds) that wrecks poise.' },
+  { id: 'ricochet', branch: 'pistol', tier: 2, name: 'Ricochet', desc: 'A shot that interrupts a wind-up refunds its round and bounces to the next enemy.' },
+  { id: 'mark', branch: 'pistol', tier: 3, name: 'Mark', desc: 'Shots mark an enemy; your next melee hit on it deals 50% more damage and heavy stagger.' },
+  { id: 'deadeye', branch: 'pistol', tier: 4, name: 'Deadeye', desc: 'Shoot during a dodge: time slows and you fire three rounds for the price of one.' }
+];
+const perkReq = p => PERKS.find(q => q.branch === p.branch && q.tier === p.tier - 1) || null;
 
 // ── Frontier content (tile coordinates)
 // Gates seal the way onward until every enemy that spawns in their area is dead; once cleared they stay open.
@@ -195,8 +204,8 @@ const PICKUPS = [
 // Tutorial markings painted on the ground near the crash site
 const SIGNS = [
   { x: 16, y: 78, t: 'WASD move · Space dodge' },
-  { x: 24, y: 69, t: 'Click light attack · Right-click heavy (hold to charge)' },
-  { x: 30, y: 73, t: 'Red ground shows where attacks land — dodge out of it, not through it' },
+  { x: 22, y: 71, t: 'Click light attack · Right-click heavy (hold to charge)' },
+  { x: 32, y: 68, t: 'Red ground shows where attacks land — dodge out of it, not through it' },
   { x: 40, y: 64, t: 'Break poise, then click or F to finish · click right after a dodge to counter · F weapon special · E fire' }
 ];
 

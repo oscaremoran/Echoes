@@ -4,7 +4,7 @@ const SAVE_KEY = 'echoes-frontier-v1';
 const T2P = (t) => (t + .5) * TILE;
 function freshSave() {
   return { xp: 0, level: 1, lv: { vit: 0, end: 0, str: 0 }, owned: ['monoblade'], slots: ['monoblade', null], active: 0, maxInj: PLAYER.injectors, inj: PLAYER.injectors, ammo: 16,
-    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
+    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, sp: 0, stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
 }
 const regionAt = (tx, ty) => REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1) || null;
 // Resonance Stations are safe ground: nothing spawns near them and enemies won't follow you onto them
@@ -13,7 +13,7 @@ G.safeAt = (x, y, r = SAFE_CHASE) => STATIONS.some(s => Math.hypot(x / TILE - s.
 const levelCost = l => Math.round(300 * Math.pow(1.15, l - 1));
 
 Object.assign(G, {
-  time: 0, enemies: [], projs: [], parts: [], nums: [], rings: [], waves: [], decals: [], ghosts: [], toasts: [],
+  time: 0, enemies: [], projs: [], echoes: [], decoy: null, parts: [], nums: [], rings: [], waves: [], decals: [], ghosts: [], toasts: [],
   hitstop: 0, slowT: 0, hazards: [], perkPending: 0, shakeV: 0, cam: { x: 0, y: 0 }, mouseW: { x: 0, y: 0 }, uiOpen: false, banner: null, region: null,
   boss: null, bossSealed: false, bossActive: false, once: {}, stats: { kills: 0 }, dark: 0, hpTrail: 100, dying: false, deathT: 0, running: false, ended: false,
 
@@ -36,7 +36,20 @@ Object.assign(G, {
     const loop = () => { const t = now(), dt = Math.min(.05, t - last); last = t; if (this.running) { if (!this.uiOpen) this.update(dt); this.render(); } requestAnimationFrame(loop); };
     requestAnimationFrame(loop);
   },
-  loadSave() { try { const s = JSON.parse(localStorage.getItem(SAVE_KEY)); if (s && s.lv) { const f = freshSave(); return Object.assign(f, s, { cleared: s.cleared || {}, minis: s.minis || {}, perks: s.perks || {} }); } } catch (e) { } return null; },
+  loadSave() {
+    try {
+      const s = JSON.parse(localStorage.getItem(SAVE_KEY));
+      if (s && s.lv) {
+        const f = freshSave(), o = Object.assign(f, s, { cleared: s.cleared || {}, minis: s.minis || {}, perks: s.perks || {} });
+        let refund = 0; for (const k in o.perks) if (!PERKS.some(p => p.id === k)) { delete o.perks[k]; refund++; } // retired skills give their point back
+        // saves from before the skill tree: one point per guardian and the Excavator, minus skills already taken
+        if (s.sp === undefined) o.sp = Math.max(0, Object.keys(o.minis).length + (o.bossDead ? 1 : 0) - Object.keys(o.perks).length);
+        else o.sp += refund;
+        return o;
+      }
+    } catch (e) { }
+    return null;
+  },
   persist() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch (e) { } },
   wipe() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { } },
   start(save) {
@@ -62,7 +75,7 @@ Object.assign(G, {
     });
     this.boss = null;
     if (!this.save.bossDead) { this.boss = new Excavator(T2P(130), T2P(64)); this.enemies.push(this.boss); }
-    this.projs = []; this.waves = [];
+    this.projs = []; this.waves = []; this.echoes = []; this.decoy = null;
     if (this.player) this.player.lock = null;
   },
 
@@ -77,14 +90,36 @@ Object.assign(G, {
   toastOnce(key, msg) { if (this.once[key]) return; this.once[key] = true; this.toast(msg, 3.6); },
   addXp(n) { this.save.xp += n; },
   perk(id) { return !!(this.save && this.save.perks[id]); },
-  ammoMax() { return PISTOL.max + (this.perk('scav') ? 12 : 0); },
+  ammoMax() { return PISTOL.max; },
+  // Afterimage: a dodge leaves an echo of you; some nearby enemies go for it instead
+  spawnDecoy(p) {
+    const d = this.decoy = { x: p.x, y: p.y, r: p.r, face: p.face, t: 1 };
+    for (const e of this.enemies) if (!e.dead && !e.dormant && (e.state === 'chase' || e.state === 'attack') && dist(e, d) < 500 && Math.random() < .6) e.lure = d;
+  },
+  popDecoy() {
+    const d = this.decoy; if (!d) return; this.decoy = null;
+    this.waves.push({ owner: 'p', x: d.x, y: d.y, r: 10, max: 110, speed: 420, thick: 16, dmg: 10, stg: 6, stgPct: .2, hitSet: new Set(), col: '#7ff7e4' });
+    this.burst(d.x, d.y, 18, '#7ff7e4', 220, 2, .5); Sfx.play('core');
+  },
+  // how close you must be to finish a broken enemy (Executioner's Leap triples it)
+  finRange(e) { return e.r + this.player.r + (this.perk('leap') ? 150 : 50); },
   // close call: an attack just missed you — the next dodge-strike within the window is a counter
   nearMiss() {
     const p = this.player; if (!p || p.state === 'dead') return;
-    if (!(p.closeCall > 0)) { this.num(p.x, p.y - 30, 'Close call', '#7ff7e4'); Sfx.play('perfect'); }
+    if (!(p.closeCall > 0)) {
+      this.num(p.x, p.y - 30, 'Close call', '#7ff7e4'); Sfx.play('perfect');
+      if (this.perk('slip') && !this.dying) { // Slipstream: a beat of slow time, and the dodge comes back free
+        this.slowT = Math.max(this.slowT, .45);
+        if (this.time - (p.lastDodge ?? -9) < 1.2 && p.lastDodgeCost) { p.st = Math.min(p.maxSt, p.st + p.lastDodgeCost); p.exhaust = 0; p.lastDodgeCost = 0; }
+      }
+    }
     p.closeCall = .8; this.toastOnce('counter', 'Close call! Click during or right after a dodge to counter-strike for double damage.');
   },
-  finisherTarget() { const p = this.player; return this.enemies.find(e => !e.dead && e.state === 'broken' && dist(p, e) < e.r + p.r + 50) || null; },
+  finisherTarget() {
+    const p = this.player; let best = null, bd = 1e9;
+    for (const e of this.enemies) { if (e.dead || e.state !== 'broken') continue; const d = dist(p, e); if (d < this.finRange(e) && d < bd && World.los(p.x, p.y, e.x, e.y)) { bd = d; best = e; } }
+    return best;
+  },
   // falling rocks / mortar shells: red circles that land after a delay
   rockfall(target, spec, dmg, owner) {
     for (let i = 0; i < spec.n; i++) {
@@ -121,10 +156,10 @@ Object.assign(G, {
     this.toast('The rock gives way — a hidden passage', 2.6);
   },
 
+  canTakePerk(P) { const S = this.save, r = perkReq(P); return !S.perks[P.id] && S.sp > 0 && (!r || !!S.perks[r.id]); },
   applyPerk(id) {
-    const S = this.save, P = PERKS.find(p => p.id === id); S.perks[id] = true;
-    if (id === 'pockets') { S.maxInj++; S.inj++; }
-    if (id === 'vigor') this.player.hp += 25;
+    const S = this.save, P = PERKS.find(p => p.id === id); if (!P || !this.canTakePerk(P)) return;
+    S.perks[id] = true; S.sp--;
     Sfx.play('station'); this.toast(`${P.name}: ${P.desc}`, 3.5); this.persist();
   },
   toggleLock() {
@@ -139,7 +174,7 @@ Object.assign(G, {
   // ── interaction
   nearInteract() {
     const p = this.player;
-    for (const e of this.enemies) if (!e.dead && e.state === 'broken' && dist(p, e) < e.r + p.r + 46) return { type: 'fin', e, label: 'Finisher' };
+    const fe = this.finisherTarget(); if (fe) return { type: 'fin', e: fe, label: 'Finisher' };
     for (const s of STATIONS) if (Math.hypot(p.x - T2P(s.x), p.y - T2P(s.y)) < 56) return { type: 'station', s, label: this.save.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station' };
     for (const k of PICKUPS) {
       if (k.kind === 'ammo' || (k.kind !== 'log' && this.save.taken[k.id])) continue;
@@ -202,7 +237,8 @@ Object.assign(G, {
   onBossDead() {
     const S = this.save; S.bossDead = true; S.core = true; S.xp += this.boss.d.xp;
     this.bossSealed = false; this.bossActive = false;
-    this.banner = { t: 0, title: 'Excavator silenced', sub: 'Acquired: Excavator Core · 3000 experience · choose an upgrade' }; this.perkPending = 2;
+    S.sp = (S.sp || 0) + 1;
+    this.banner = { t: 0, title: 'Excavator silenced', sub: 'Acquired: Excavator Core · 3000 experience · skill point earned' }; this.perkPending = 2;
     this.toast('The blast door to the east has opened', 4); this.persist();
   },
 
@@ -217,13 +253,19 @@ Object.assign(G, {
     this.mouseW.x = (Input.mouse.x - this.cw / 2) / this.scale + this.cam.x;
     this.mouseW.y = (Input.mouse.y - this.ch / 2) / this.scale + this.cam.y;
     if (this.dying) { this.deathT += rdt; if (this.deathT > 2.8) this.respawn(); }
-    if (this.perkPending > 0 && !this.dying) { this.perkPending -= rdt; if (this.perkPending <= 0) UI.perkChoice(); }
+    if (this.perkPending > 0 && !this.dying) { this.perkPending -= rdt; if (this.perkPending <= 0) UI.skillTree(); }
     if (dt > 0) {
       p.update(dt);
       for (const e of this.enemies) if (e.d.boss || e.state !== 'idle' || (Math.abs(e.x - p.x) < 1200 && Math.abs(e.y - p.y) < 900)) e.update(dt);
       this.enemies = this.enemies.filter(e => !e.dead || e.d.boss || e.deadT < 1.3);
       this.separate();
       this.updProjs(dt); this.updWaves(dt);
+      if (this.decoy && (this.decoy.t -= dt) <= 0) this.decoy = null;
+      for (const ec of this.echoes) { // Echo Strike: the counter lands again
+        ec.t -= dt;
+        if (ec.t <= 0 && !ec.done) { ec.done = true; if (!ec.e.dead) { ec.e.takeHit(ec.hit); this.num(ec.e.x, ec.e.y - ec.e.r - 40, 'Echo', '#7ff7e4'); this.ring(ec.e.x, ec.e.y, ec.e.r + 14, '#7ff7e4'); Sfx.play('core'); } }
+      }
+      this.echoes = this.echoes.filter(ec => ec.t > -.2);
       this.triggers();
     }
     for (const q of this.parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= Math.exp(-4 * dt); q.vy *= Math.exp(-4 * dt); q.life -= dt; }
@@ -259,28 +301,49 @@ Object.assign(G, {
       if (World.solidPx(pr.x, pr.y)) { pr.life = 0; this.burst(pr.x, pr.y, 5, pr.col, 120, 2, .3); continue; }
       if (pr.owner === 'p') {
         for (const e of this.enemies) {
-          if (e.dead || e.dormant || Math.hypot(e.x - pr.x, e.y - pr.y) > e.r + pr.r) continue;
-          e.takeHit({ dmg: pr.dmg, stg: pr.stg, ranged: true, pen: .2, from: { x: pr.x - pr.vx * .05, y: pr.y - pr.vy * .05 } });
+          if (e.dead || e.dormant || (pr.hitSet && pr.hitSet.has(e)) || Math.hypot(e.x - pr.x, e.y - pr.y) > e.r + pr.r) continue;
+          const h = { dmg: pr.dmg, stg: pr.stg + (pr.stgPct || 0) * e.d.poise, ranged: !pr.melee, pen: pr.pen ?? .2, from: { x: pr.x - pr.vx * .05, y: pr.y - pr.vy * .05 } };
+          e.takeHit(h);
+          if (pr.bullet && this.perk('mark') && !e.dead) e.markT = 6;
+          if (pr.bullet && h.interrupted && this.perk('ricochet')) this.ricochet(pr, e);
+          if (pr.hitSet) { pr.hitSet.add(e); continue; } // piercing: keep going
           pr.life = 0; break;
         }
-      } else if (Math.hypot(p.x - pr.x, p.y - pr.y) < p.r + pr.r) {
+      } else if (this.decoy && Math.hypot(this.decoy.x - pr.x, this.decoy.y - pr.y) < this.decoy.r + pr.r) { pr.life = 0; this.popDecoy(); }
+      else if (Math.hypot(p.x - pr.x, p.y - pr.y) < p.r + pr.r) {
         const r = this.hitPlayer(pr, { dmg: pr.dmg, red: pr.red, kb: 160, owner: pr.src, proj: pr, from: pr });
         if (r !== 'dodged') { pr.life = 0; this.burst(pr.x, pr.y, 6, pr.col, 120, 2, .3); }
       }
     }
     this.projs = this.projs.filter(pr => pr.life > 0);
   },
+  // Ricochet: an interrupting shot refunds its round and jumps to the nearest other enemy in sight
+  ricochet(pr, from) {
+    const S = this.save; S.ammo = Math.min(this.ammoMax(), S.ammo + 1);
+    let best = null, bd = 420;
+    for (const e of this.enemies) { if (e === from || e.dead || e.dormant || (pr.hitSet && pr.hitSet.has(e))) continue; const d = dist(from, e); if (d < bd && World.los(from.x, from.y, e.x, e.y)) { bd = d; best = e; } }
+    this.num(from.x, from.y - from.r - 40, 'Ricochet', '#8ff7ff');
+    if (!best) return;
+    const a = angTo(from, best), sp = Math.hypot(pr.vx, pr.vy), o = from.r + 6;
+    this.projs.push(Object.assign({}, pr, { x: from.x + Math.cos(a) * o, y: from.y + Math.sin(a) * o, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp, life: .6, hitSet: new Set([from, ...(pr.hitSet || [])]) }));
+  },
   updWaves(dt) {
     const p = this.player;
     for (const w of this.waves) {
       w.r += w.speed * dt;
-      if (w.owner === 'p') { for (const e of this.enemies) if (!e.dead && !e.dormant && !w.hitSet.has(e) && Math.abs(dist(w, e) - w.r) < w.thick + e.r) { w.hitSet.add(e); e.takeHit({ dmg: w.dmg, stg: w.stg, kinetic: true, pen: .5, from: w }); } continue; }
+      if (w.owner === 'p') { for (const e of this.enemies) if (!e.dead && !e.dormant && !w.hitSet.has(e) && Math.abs(dist(w, e) - w.r) < w.thick + e.r && World.los(w.x, w.y, e.x, e.y)) { w.hitSet.add(e); e.takeHit({ dmg: w.dmg, stg: w.stg + (w.stgPct || 0) * e.d.poise, kinetic: true, pen: .5, from: w }); } continue; }
       const d = dist(w, p);
-      if (!w.hit && Math.abs(d - w.r) < w.thick + p.r * .5 && !(w.gaps && this.inGap(angTo(w, p), w.gaps, -Math.atan2(p.r * .6, Math.max(d, 1))))) {
+      if (!w.hit && Math.abs(d - w.r) < w.thick + p.r * .5 && !(w.gaps && this.inGap(angTo(w, p), w.gaps, -Math.atan2(p.r * .6, Math.max(d, 1)))) && World.los(w.x, w.y, p.x, p.y)) { // walls stop rings
         w.hit = true;
         if (w.dmg > 0) this.hitPlayer(w, { dmg: w.dmg, red: true, kb: 300, from: w });
         else { const a = angTo(w, p); p.vx += Math.cos(a) * 380; p.vy += Math.sin(a) * 380; }
-      } else if (w.gaps && !w.hit && w.dmg > 0 && !w.nm && Math.abs(d - w.r) < w.thick) { w.nm = true; this.nearMiss(); }
+      } else if (w.gaps && !w.hit && w.dmg > 0 && !w.nm && Math.abs(d - w.r) < w.thick && World.los(w.x, w.y, p.x, p.y)) {
+        w.nm = true; this.nearMiss();
+        if (this.perk('undertow') && this.time - (p.lastDodge ?? -9) < .6) { // dodged through the gap: answer with a ring of your own
+          this.waves.push({ owner: 'p', x: p.x, y: p.y, r: 20, max: 230, speed: 480, thick: 18, dmg: 18, stg: 10, stgPct: .25, hitSet: new Set(), col: '#7ff7e4' });
+          this.num(p.x, p.y - 44, 'Undertow', '#7ff7e4'); Sfx.play('discharge'); this.shake(6);
+        }
+      }
     }
     this.waves = this.waves.filter(w => w.r < w.max);
     for (const h of this.hazards) {
@@ -299,7 +362,9 @@ Object.assign(G, {
     // dropped experience
     if (S.drop && Math.hypot(p.x - S.drop.x, p.y - S.drop.y) < 30) { S.xp += S.drop.amt; this.toast(`Recovered ${S.drop.amt} experience`, 2.5); this.burst(S.drop.x, S.drop.y, 24, '#5ff2d6', 200, 2, .8); Sfx.play('pickup'); S.drop = null; this.persist(); }
     // ammunition caches
-    for (const k of PICKUPS) if (k.kind === 'ammo' && !S.taken[k.id] && Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 30) { S.taken[k.id] = true; S.ammo = Math.min(this.ammoMax(), S.ammo + k.n); Sfx.play('pickup'); this.toast(`Pulse rounds +${k.n}`, 1.8); this.persist(); }
+    for (const k of PICKUPS) if (k.kind === 'ammo' && !S.taken[k.id] && Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 30) {
+      if (S.ammo >= this.ammoMax()) { this.toast('Pulse rounds full — the cache will keep', 1.6); continue; } // don't waste it
+      S.taken[k.id] = true; S.ammo = Math.min(this.ammoMax(), S.ammo + k.n); Sfx.play('pickup'); this.toast(`Pulse rounds +${k.n}`, 1.8); this.persist(); }
     // regions
     const tx = p.x / TILE, ty = p.y / TILE, reg = REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1);
     if (reg && reg !== this.region) { this.region = reg; if (!this.bossActive) this.banner = { t: 0, title: reg.name, sub: 'The Frontier' }; }
@@ -325,7 +390,7 @@ Object.assign(G, {
   // ── rendering
   render() {
     const c = this.cv, g = this.g, k = this.dpr * this.scale, p = this.player;
-    const sx = (Math.random() - .5) * this.shakeV * 2, sy = (Math.random() - .5) * this.shakeV * 2, cx = this.cam.x + sx, cy = this.cam.y + sy;
+    const sh = this.uiOpen ? 0 : this.shakeV, sx = (Math.random() - .5) * sh * 2, sy = (Math.random() - .5) * sh * 2, cx = this.cam.x + sx, cy = this.cam.y + sy;
     g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#1c1412'; g.fillRect(0, 0, c.width, c.height);
     g.setTransform(k, 0, 0, k, c.width / 2 - cx * k, c.height / 2 - cy * k);
     const vw = this.cw / this.scale, vh = this.ch / this.scale, x0 = cx - vw / 2, y0 = cy - vh / 2;
@@ -350,11 +415,22 @@ Object.assign(G, {
       g.globalAlpha = 1;
     }
     for (const r of this.rings) { g.strokeStyle = r.col; g.globalAlpha = 1 - r.t / .45; g.lineWidth = 3; g.beginPath(); g.arc(r.x, r.y, r.r * (.6 + r.t / .45 * .5), 0, TAU); g.stroke(); g.globalAlpha = 1; }
+    if (this.decoy) { const d = this.decoy; g.save(); g.globalAlpha = .35 + .3 * Math.min(1, d.t * 2); g.strokeStyle = '#7ff7e4'; g.lineWidth = 2; g.fillStyle = 'rgba(127,247,228,.35)'; g.beginPath(); g.arc(d.x, d.y, 13, 0, TAU); g.fill(); g.stroke(); g.restore(); }
+    for (const ec of this.echoes) { // the echo's thrust
+      const a = ec.t > 0 ? .5 : .5 * (1 + ec.t / .2); g.save(); g.globalAlpha = clamp(a, 0, 1); g.translate(ec.x, ec.y); g.rotate(ec.face);
+      g.fillStyle = 'rgba(127,247,228,.5)'; g.beginPath(); g.arc(0, 0, 12, 0, TAU); g.fill();
+      Player.prototype.drawWeapon(g, WEAPONS[ec.w], 0, ec.t > 0 ? -10 : Math.max(8, ec.reach - 50)); g.restore();
+    }
     for (const gh of this.ghosts) { g.fillStyle = `rgba(127,247,228,${.35 * (1 - gh.t / .25)})`; g.beginPath(); g.arc(gh.x, gh.y, 12, 0, TAU); g.fill(); }
     const ents = this.enemies.filter(e => vis(e, 120)); ents.push(p); ents.sort((a, b) => a.y - b.y);
     for (const e of ents) { if (e === p && this.dying && this.deathT > .6) continue; e.draw(g); }
     this.drawSwing(g);
-    for (const pr of this.projs) if (vis(pr)) { g.strokeStyle = pr.col; g.globalAlpha = .5; g.lineWidth = pr.r; g.beginPath(); g.moveTo(pr.x, pr.y); g.lineTo(pr.x - pr.vx * .03, pr.y - pr.vy * .03); g.stroke(); g.globalAlpha = 1; g.fillStyle = pr.col; g.beginPath(); g.arc(pr.x, pr.y, pr.r, 0, TAU); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(pr.x, pr.y, pr.r * .45, 0, TAU); g.fill(); }
+    for (const pr of this.projs) if (vis(pr) && pr.slash) { // Arc Thrust crescent
+      g.save(); g.translate(pr.x, pr.y); g.rotate(Math.atan2(pr.vy, pr.vx)); g.globalAlpha = clamp(pr.life / .2, 0, 1);
+      g.strokeStyle = pr.col; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.arc(-8, 0, 18, -1.1, 1.1); g.stroke();
+      g.strokeStyle = '#fff'; g.lineWidth = 2; g.beginPath(); g.arc(-8, 0, 18, -.8, .8); g.stroke(); g.restore();
+    }
+    for (const pr of this.projs) if (vis(pr) && !pr.slash) { g.strokeStyle = pr.col; g.globalAlpha = .5; g.lineWidth = pr.r; g.beginPath(); g.moveTo(pr.x, pr.y); g.lineTo(pr.x - pr.vx * .03, pr.y - pr.vy * .03); g.stroke(); g.globalAlpha = 1; g.fillStyle = pr.col; g.beginPath(); g.arc(pr.x, pr.y, pr.r, 0, TAU); g.fill(); g.fillStyle = '#fff'; g.beginPath(); g.arc(pr.x, pr.y, pr.r * .45, 0, TAU); g.fill(); }
     for (const q of this.parts) { g.globalAlpha = clamp(q.life / q.max, 0, 1); g.fillStyle = q.col; g.fillRect(q.x - q.s / 2, q.y - q.s / 2, q.s, q.s); } g.globalAlpha = 1;
     for (const e of this.enemies) if (vis(e, 120)) e.drawOver(g);
     if (p.lock) { const e = p.lock, r = e.r + 10, a = this.time * 2; g.strokeStyle = '#7ff7e4'; g.lineWidth = 2; for (let i = 0; i < 4; i++) { g.beginPath(); g.arc(e.x, e.y, r, a + i * TAU / 4, a + i * TAU / 4 + .7); g.stroke(); } }
@@ -425,7 +501,7 @@ Object.assign(G, {
       g.fillStyle = '#8a8478'; g.fillRect(-34, -4, 68, 8); g.fillStyle = '#21a594'; g.fillRect(14, -12, 12, 24);
       g.fillStyle = '#3a302c'; g.beginPath(); g.moveTo(-10, -20); g.lineTo(4, -6); g.lineTo(-4, 4); g.lineTo(-18, -8); g.fill();
       g.restore();
-      if (Math.random() < .3) this.parts.push({ x: px + rand(-6, 6), y: py - 10, vx: rand(-8, 8), vy: -rand(20, 40), life: 1.8, max: 1.8, col: 'rgba(120,110,100,.5)', s: rand(4, 8) });
+      if (!this.uiOpen && Math.random() < .3) this.parts.push({ x: px + rand(-6, 6), y: py - 10, vx: rand(-8, 8), vy: -rand(20, 40), life: 1.8, max: 1.8, col: 'rgba(120,110,100,.5)', s: rand(4, 8) });
     }
     // lamps
     for (const l of World.lamps) if (vis(l)) {
@@ -501,6 +577,7 @@ const HUD = {
     g.fillStyle = '#5ff2d6'; g.fillRect(24 + 160 * abc / 100, 54, 1.5, 9);
     g.font = F(600, 12); g.textAlign = 'left'; g.fillStyle = p.res >= abc ? '#7ff7e4' : 'rgba(239,230,214,.6)';
     g.fillText(`F  ${ab.name}`, 192, 63);
+    if (p.frenzyT > 0) { g.fillStyle = '#ff9a3c'; g.font = F(700, 13); g.fillText(`Frenzy ${p.frenzyT.toFixed(1)}s`, 24, 80); }
     // injectors and firearm, bottom left
     const by = H - 28;
     for (let i = 0; i < S.maxInj; i++) { const x = 26 + i * 16; g.fillStyle = 'rgba(12,8,7,.7)'; g.fillRect(x - 2, by - 26, 12, 28); g.fillStyle = i < S.inj ? '#5ff2d6' : '#3a3330'; g.fillRect(x, by - 24, 8, 24); }
@@ -574,26 +651,36 @@ const UI = {
     this.$('rdX').onclick = () => this.close();
     this.$('bResume').onclick = () => this.close();
     let armed2 = false;
+    this.disarm = () => { armed2 = false; this.$('bRestart').textContent = 'Start over'; }; // every pause starts disarmed
     this.$('bRestart').onclick = () => {
       if (!armed2) { armed2 = true; this.$('bRestart').textContent = 'Click again to erase progress'; return; }
-      armed2 = false; this.$('bRestart').textContent = 'Start over'; G.wipe(); this.close(); G.start(null);
+      this.disarm(); G.wipe(); this.close(); G.start(null);
     };
     G.onPauseKey = () => {
       if (!G.running) return;
-      if (G.uiOpen) { if (this.cur !== 'end' && this.cur !== 'perk') this.close(); }
+      if (G.uiOpen) { if (this.cur !== 'end') this.close(); }
       else this.open('pause');
     };
     G.uiOpen = true; this.cur = 'start';
   },
-  open(id) { this.close(true); this.cur = id; this.$(id).classList.add('show'); G.uiOpen = true; Input.clear(); const b = this.$(id).querySelector('button.pri, button'); if (b) b.focus(); },
-  close(keep) { document.querySelectorAll('.ov').forEach(o => o.classList.remove('show')); if (!keep) { G.uiOpen = false; this.cur = null; Input.clear(); } },
-  perkChoice() {
-    const S = G.save, pool = PERKS.filter(p => !S.perks[p.id]); if (!pool.length) return;
-    const picks = []; while (picks.length < 3 && pool.length) picks.push(pool.splice(Math.floor(Math.random() * pool.length), 1)[0]);
-    const el = this.$('perkBody');
-    el.innerHTML = `<h2>Choose an upgrade</h2><p class="muted">It lasts for the rest of your run.</p><div class="perks">${picks.map(p => `<button class="perk" data-perk="${p.id}"><b>${p.name}</b><span>${p.desc}</span></button>`).join('')}</div>`;
-    el.querySelectorAll('[data-perk]').forEach(b => b.onclick = () => { G.applyPerk(b.dataset.perk); this.close(); });
-    this.open('perk');
+  open(id) { this.close(true); if (id === 'pause' && this.disarm) this.disarm(); if (G.player) G.player.shotHold = null; this.cur = id; this.$(id).classList.add('show'); G.uiOpen = true; Input.clear(); const b = this.$(id).querySelector('button.pri, button'); if (b) b.focus(); },
+  close(keep) { document.querySelectorAll('.ov').forEach(o => o.classList.remove('show')); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (!keep) { G.uiOpen = false; this.cur = null; Input.clear(); } },
+  // Skill tree: spend points earned from guardians and the Excavator. back: a station to return to when done.
+  skillTree(back) {
+    const S = G.save, el = this.$('perkBody'), sp = S.sp || 0;
+    const node = P => {
+      const own = S.perks[P.id], r = perkReq(P), ok = G.canTakePerk(P);
+      const note = own ? 'Learned' : r && !S.perks[r.id] ? `Needs ${r.name}` : sp ? 'Click to learn' : 'Needs a skill point';
+      return `<button class="perk${own ? ' own' : ''}" data-perk="${P.id}" ${ok ? '' : 'disabled'} aria-pressed="${!!own}"><b>${P.name}</b><span>${P.desc}</span><em>${note}</em></button>`;
+    };
+    el.innerHTML = `<h2>Skill tree</h2>
+      <p class="muted">Each guardian and the Excavator grant one skill point. Within a branch, learn from the top down.</p>
+      <p class="big">${sp} <small>skill point${sp === 1 ? '' : 's'} to spend</small></p>
+      <div class="tree">${BRANCHES.map(B => `<div class="branch"><h3>${B.name}</h3><p class="muted">${B.blurb}</p>${PERKS.filter(p => p.branch === B.id).sort((a, b) => a.tier - b.tier).map(node).join('<i class="link"></i>')}</div>`).join('')}</div>
+      <div class="row end"><button class="pri" id="treeX">${back ? 'Back to station' : sp ? 'Later' : 'Done'}</button></div>`;
+    el.querySelectorAll('[data-perk]').forEach(b => b.onclick = () => { G.applyPerk(b.dataset.perk); this.skillTree(back); });
+    this.$('treeX').onclick = () => back ? this.station(back) : this.close();
+    if (this.cur !== 'perk') this.open('perk');
   },
   reader(log) { this.$('rdT').textContent = log.t; this.$('rdB').textContent = log.b; this.open('reader'); },
   station(st) {
@@ -606,7 +693,7 @@ const UI = {
       <p class="muted">Rested. Health, injectors and ammunition restored. Creatures have returned everywhere except here.</p>
       <div class="row spread"><span class="big">${S.xp.toLocaleString()} <small>experience</small></span><span class="muted">Level ${S.level} · next level costs ${cost.toLocaleString()}</span></div>
       <div class="attr">${attrs.map(([k, n, d]) => `<b>${n} <small>${S.lv[k]}</small></b><span class="muted">${d}</span><button data-lv="${k}" ${S.xp < cost ? 'disabled' : ''}>Level up</button>`).join('')}</div>
-      ${Object.keys(S.perks).length ? `<h3>Upgrades</h3><p class="muted">${PERKS.filter(p => S.perks[p.id]).map(p => p.name).join(' · ')}</p>` : ''}
+      <h3>Skill tree</h3><div class="row"><span class="muted">${Object.keys(S.perks).length ? PERKS.filter(p => S.perks[p.id]).map(p => p.name).join(' · ') : 'Nothing learned yet'}</span><button id="stTree" class="${S.sp ? 'pri' : ''}">${S.sp ? `Spend ${S.sp} skill point${S.sp === 1 ? '' : 's'}` : 'View skill tree'}</button></div>
       <h3>Loadout</h3>
       <div class="slot"><span class="muted">Slot 1</span><div class="row">${wb(0)}</div></div>
       <div class="slot"><span class="muted">Slot 2</span><div class="row">${wb(1)}</div></div>
@@ -616,13 +703,14 @@ const UI = {
     el.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => { S.slots[+b.dataset.slot] = b.dataset.w; G.persist(); this.station(st); });
     el.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { G.travel(STATIONS.find(s => s.id === b.dataset.go)); this.close(); });
     this.$('stX').onclick = () => this.close();
+    this.$('stTree').onclick = () => this.skillTree(st);
     if (this.cur !== 'station') this.open('station');
   },
   end() {
     const S = G.save, m = Math.floor(S.playTime / 60), s = Math.floor(S.playTime % 60);
     this.$('endBody').innerHTML = `<h1>The Frontier</h1><p class="sub">Vertical slice complete</p>
       <p>The Excavator Core hums in your pack. Beyond the blast door, the plateau drops toward the Verdant — elites and status effects wait there.</p>
-      <div class="stats"><div><b>${m}:${String(s).padStart(2, '0')}</b><span>time</span></div><div><b>${S.deaths}</b><span>deaths</span></div><div><b>${S.level}</b><span>level</span></div><div><b>${S.owned.length} / 3</b><span>weapons found</span></div><div><b>${S.maxInj - 3} / 1</b><span>injector upgrades</span></div></div>
+      <div class="stats"><div><b>${m}:${String(s).padStart(2, '0')}</b><span>time</span></div><div><b>${S.deaths}</b><span>deaths</span></div><div><b>${S.level}</b><span>level</span></div><div><b>${S.owned.length} / 3</b><span>weapons found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'injector' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'injector').length}</b><span>injectors found</span></div></div>
       <div class="row"><button class="pri" id="endKeep">Keep exploring</button><button id="endNew">Start over</button></div>`;
     this.$('endKeep').onclick = () => { this.close(); const p = G.player; p.x = T2P(141); p.y = T2P(64); };
     this.$('endNew').onclick = () => { G.wipe(); this.close(); G.start(null); };

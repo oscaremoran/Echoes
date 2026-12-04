@@ -11,6 +11,7 @@ class Enemy {
     this.think = rand(0, .3); this.lastSeen = 0; this.lx = x; this.ly = y; this.anim = rand(0, 9); this.showBar = 0; this.stagDur = .5;
   }
   wmul() { return this.p2 ? .85 : 1; }
+  tgt() { const d = G.decoy; return d && this.lure === d ? d : G.player; } // Afterimage: lured enemies go for the echo
   spd() { return this.d.speed * (this.p2 ? this.d.phase2.speed : 1); }
   attackList() { return this.p2 ? this.d.attacks.concat(this.d.phase2.attacks) : this.d.attacks; }
   enterP2() { // half-health turn: like the Excavator's armour break, in miniature
@@ -43,11 +44,13 @@ class Enemy {
   update(dt) {
     if (this.dead) { this.deadT += dt; return; }
     if (this.flash > 0) this.flash -= dt;
+    if (this.markT > 0) this.markT -= dt;
     if (this.showBar > 0) this.showBar -= dt;
     for (const k in this.cds) this.cds[k] -= dt;
     this.stgT -= dt;
     if (this.stgT <= 0 && this.state !== 'broken') { this.stg = Math.max(0, this.stg - this.d.poise * .35 * dt); if (this.stg < this.d.poise * .5) this.unbal = false; }
     this.t += dt;
+    if (this.hop && this.state !== 'attack') this.hop = 0; // a leap cut short mid-air comes back down
     const p = G.player, D = this.d; let tv = null;
     switch (this.state) {
       case 'idle': {
@@ -59,7 +62,7 @@ class Enemy {
       }
       case 'return': {
         const dh = dist(this, this.home), a = angTo(this, this.home);
-        if (dh < 12) { this.state = 'idle'; this.hp = this.maxHp; this.stg = 0; break; }
+        if (dh < 12) { this.state = 'idle'; this.hp = this.maxHp; this.stg = 0; this.unbal = false; this.p2 = false; this.shieldBroken = false; this.cds = {}; break; } // a full reset, phase and shield included
         if (p.state !== 'dead' && !G.safeAt(p.x, p.y) && dist(this, p) < D.aggro * .6 && World.los(this.x, this.y, p.x, p.y) && dist(this, this.home) < D.leash * .8) { this.state = 'chase'; this.lastSeen = 0; break; }
         const dir = this.steer(a); tv = { x: Math.cos(dir) * D.speed, y: Math.sin(dir) * D.speed }; this.face = turnTo(this.face, a, dt * 5);
         break;
@@ -84,9 +87,9 @@ class Enemy {
   }
 
   chase(dt) {
-    const p = G.player, D = this.d, d = dist(this, p), a = angTo(this, p);
-    const sees = World.los(this.x, this.y, p.x, p.y);
-    if (sees) { this.lastSeen = 0; this.lx = p.x; this.ly = p.y; } else this.lastSeen += dt;
+    const p = G.player, q = this.tgt(), D = this.d, d = dist(this, q), a = angTo(this, q);
+    const sees = World.los(this.x, this.y, q.x, q.y);
+    if (sees) { this.lastSeen = 0; this.lx = q.x; this.ly = q.y; } else this.lastSeen += dt;
     if (p.state === 'dead' || dist(this, this.home) > D.leash || this.lastSeen > 4 || G.safeAt(p.x, p.y)) { this.state = 'return'; return null; }
     const goal = sees ? a : Math.atan2(this.ly - this.y, this.lx - this.x);
     this.face = turnTo(this.face, goal, dt * D.turn);
@@ -111,7 +114,7 @@ class Enemy {
 
   startAttack(k) {
     this.atk = k; this.steps = k.steps || [k]; this.step = 0; this.t = 0; this.hitDone = false; this.fired = false; this.nmDone = false; this.state = 'attack';
-    this.gaps = G.makeGaps(k.special === 'discharge' ? 3 : 3);
+    this.gaps = G.makeGaps(3);
     if (dist(this, G.player) < 700) Sfx.play(this.steps[0].red ? 'telered' : 'tele');
   }
   endAttack() { this.cds[this.atk.id] = this.atk.cd; this.atk = null; this.state = 'chase'; this.t = 0; this.think = rand(.15, .4); }
@@ -120,21 +123,23 @@ class Enemy {
     const s = this.steps[this.step], p = G.player, w = s.w * this.wmul(), T = this.t;
     if (T < w) {
       const trk = s.red && T > w - .22 ? 0 : (s.track ?? 5);
-      this.face = turnTo(this.face, angTo(this, p), dt * trk);
+      const q = this.tgt(); this.face = turnTo(this.face, angTo(this, q), dt * trk);
       this.vx *= .85; this.vy *= .85;
-      if (s.leap && T < w - .3) { const a = angTo(this, p), d = Math.min(dist(this, p), s.range); this.lx = this.x + Math.cos(a) * d; this.ly = this.y + Math.sin(a) * d; this.landed = false; }
+      if (s.leap && T < w - .3) { const a = angTo(this, q), d = Math.min(dist(this, q), s.range); this.lx = this.x + Math.cos(a) * d; this.ly = this.y + Math.sin(a) * d; this.landed = false; }
     } else if (T < w + s.a) {
       if (!this.fired) { this.fired = true; this.onActive(s); this.lsx = this.x; this.lsy = this.y; }
       if (s.crash && this.bumped) { this.crashStun(s.crash); return; }
       if (s.leap) { const k = clamp((T - w) / s.a, 0, 1), tx = lerp(this.lsx, this.lx, k), ty = lerp(this.lsy, this.ly, k); this.vx = (tx - this.x) / Math.max(dt, .001); this.vy = (ty - this.y) / Math.max(dt, .001); this.hop = Math.sin(k * Math.PI); }
       else if (s.lunge) { const k = 1 - (T - w) / s.a; this.vx = Math.cos(this.face) * s.lunge * (.4 + .6 * k); this.vy = Math.sin(this.face) * s.lunge * (.4 + .6 * k); }
       if (!this.hitDone && !s.proj && !s.leap && !s.summon && !s.rockfall && this.shapeHits(s, p)) { this.hitDone = true; G.hitPlayer(this, { dmg: s.dmg, red: !!s.red, kb: s.kb || (s.red ? 320 : 200), owner: this }); }
+      if (G.decoy && !s.proj && !s.leap && !s.summon && !s.rockfall && this.shapeHits(s, G.decoy)) G.popDecoy();
     } else if (T < w + s.a + s.r) {
       this.vx *= .8; this.vy *= .8;
       if (!this.nmDone) { this.nmDone = true; if (!this.hitDone && !s.proj && !s.summon && !s.rockfall && this.nearMiss(s, p)) G.nearMiss(); }
       if (s.leap && !this.landed) {
         this.landed = true; this.hop = 0; this.vx = this.vy = 0;
         if (Math.hypot(p.x - this.x, p.y - this.y) <= s.radius + p.r * .5) { this.hitDone = true; G.hitPlayer(this, { dmg: s.dmg, red: true, kb: 360, owner: this }); }
+        if (G.decoy && Math.hypot(G.decoy.x - this.x, G.decoy.y - this.y) <= s.radius) G.popDecoy();
         G.burst(this.x, this.y, 26, '#a07850', 280, 3, .8); G.ring(this.x, this.y, s.radius, '#ffb38a');
         if (s.wave) G.waves.push({ x: this.x, y: this.y, r: s.radius, max: s.wave.max, speed: s.wave.speed, thick: 18, dmg: s.wave.dmg, hit: false, col: '#ffb38a', gaps: this.gaps });
         if (dist(this, p) < 700) { G.shake(10); Sfx.play('slam'); }
@@ -171,9 +176,9 @@ class Enemy {
       if (near) Sfx.play('spit');
       return;
     }
-    if (s.rockfall) { G.rockfall(G.player, s.rockfall, s.dmg, this); if (near) Sfx.play('roar'); return; }
+    if (s.rockfall) { G.rockfall(this.tgt(), s.rockfall, s.dmg, this); if (near) Sfx.play('roar'); return; }
     if (s.proj) {
-      const p = G.player, a0 = Math.atan2(p.y - this.y, p.x - this.x); // aimed at where you are now, no leading
+      const p = this.tgt(), a0 = Math.atan2(p.y - this.y, p.x - this.x); // aimed at where you are now, no leading
       for (let v = 0; v < (s.volley || 1); v++) { const a = a0 + (v - ((s.volley || 1) - 1) / 2) * (s.spread || 0);
       G.projs.push({ x: this.x + Math.cos(a) * this.r, y: this.y + Math.sin(a) * this.r, vx: Math.cos(a) * s.proj.speed, vy: Math.sin(a) * s.proj.speed, r: s.proj.r, life: s.proj.life || 2.2, owner: 'e', src: this, dmg: s.dmg, red: !!s.red, col: s.proj.col }); }
       if (near) Sfx.play('spit');
@@ -199,6 +204,8 @@ class Enemy {
   takeHit(h) {
     if (this.dead || this.dormant) return;
     if (this.state === 'idle' || this.state === 'return') this.aggro();
+    if (this.immune()) { this.showBar = 4; G.num(this.x, this.y - this.r - 8, 'Immune', '#a9b4c0'); Sfx.play('armor'); return; }
+    const wind = this.state === 'attack' && !!this.steps && this.t < this.steps[this.step].w * this.wmul(); // mid wind-up?
     const fa = Math.abs(angDiff(this.face, Math.atan2(h.from.y - this.y, h.from.x - this.x)));
     const m = this.hitMods(h, fa > 2.1, fa < 1.05);
     let dmg = h.dmg * m.dm, stg = h.stg * m.sm;
@@ -215,11 +222,17 @@ class Enemy {
     if (m.tag === 'shield' && !h.kinetic && !h.ranged) G.toastOnce('shield', 'The shield absorbs frontal attacks. Get behind it — or bring something heavy.');
     if (armored && m.tag !== 'shield' && h.pen < .3) G.toastOnce('armor', 'Your weapon barely scratches this armour.');
     this.stg += stg; this.stgT = 2;
-    if (this.hp <= 0) { this.die(); return; }
+    if (this.hp <= 0) { h.interrupted = wind; this.die(); return; }
     this.afterHit(h);
+    h.interrupted = wind && this.state !== 'attack'; // read by Ricochet
+  }
+  immune() { return false; }
+  phaseCheck() { // half-health turn; true if it happened
+    if (this.d.phase2 && !this.p2 && this.hp <= this.maxHp * this.d.phase2.at) { this.enterP2(); return true; }
+    return false;
   }
   afterHit(h) {
-    if (this.d.phase2 && !this.p2 && this.hp <= this.maxHp * this.d.phase2.at) { this.enterP2(); return; }
+    if (this.phaseCheck()) return;
     if (this.state === 'broken' || this.state === 'crashed') return;
     if (this.stg >= this.d.poise) { this.breakPoise(); return; }
     if (!this.unbal && this.stg >= this.d.poise * .5) { this.unbal = true; this.interrupt(.45); return; }
@@ -234,19 +247,22 @@ class Enemy {
   }
   interrupt(dur) { this.state = 'stagger'; this.t = 0; this.stagDur = dur; this.atk = null; }
   takeFinisher(dmg) {
+    if (this.dead || this.dormant) return;
     this.hp -= Math.round(dmg); this.flash = .2; this.showBar = 4;
     G.num(this.x, this.y - this.r - 14, Math.round(dmg), '#7ff7e4');
     G.burst(this.x, this.y, 26, this.d.ichor, 300, 3, .7);
     this.stg = 0; this.unbal = false;
-    if (this.hp <= 0) this.die(); else { this.state = 'stagger'; this.t = 0; this.stagDur = .6; }
+    if (this.hp <= 0) this.die(); else { this.state = 'stagger'; this.t = 0; this.stagDur = .6; this.phaseCheck(); }
   }
   die() {
+    if (this.dead) return;
     this.dead = true; this.deadT = 0; this.state = 'dead';
     G.addXp(Math.round(this.d.xp * (this.xpMul || 1))); G.stats.kills++;
     if (this.d.mini) {
       G.save.minis[this.type] = true; G.persist();
       for (const m of G.enemies) if (m.mother === this && !m.dead) m.die();
-      G.banner = { t: 0, title: this.d.name + ' defeated', sub: 'Choose an upgrade' }; G.shake(12); G.ring(this.x, this.y, 120, '#ffd27a');
+      G.save.sp = (G.save.sp || 0) + 1; G.persist();
+      G.banner = { t: 0, title: this.d.name + ' defeated', sub: 'Skill point earned' }; G.shake(12); G.ring(this.x, this.y, 120, '#ffd27a');
       G.perkPending = 1.4;
     }
     G.burst(this.x, this.y, 22, this.d.ichor, 260, 3, .8); Sfx.play('kill');
@@ -293,11 +309,15 @@ class Enemy {
     }
     if (this.state === 'broken') {
       for (let k = 0; k < 3; k++) { const a = G.time * 4 + k * TAU / 3; g.fillStyle = '#7ff7e4'; g.fillRect(this.x + Math.cos(a) * (this.r + 6) - 2, this.y - this.r - 10 + Math.sin(a) * 4 - 2, 4, 4); }
-      if (dist(this, p) < this.r + p.r + 46) { g.font = '600 12px "Chakra Petch",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#7ff7e4'; g.fillText('F  finisher', this.x, this.y + this.r + 22); }
+      if (dist(this, p) < G.finRange(this)) { g.font = '600 12px "Chakra Petch",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#7ff7e4'; g.fillText('F  finisher', this.x, this.y + this.r + 22); }
     }
     if (this.state === 'crashed') {
       for (let k = 0; k < 3; k++) { const a = G.time * 5 + k * TAU / 3; g.fillStyle = '#ffd27a'; g.fillRect(this.x + Math.cos(a) * (this.r + 6) - 2, this.y - this.r - 10 + Math.sin(a) * 4 - 2, 4, 4); }
       g.font = '700 13px "Chakra Petch",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#7ff7e4'; g.fillText('Exposed', this.x, this.y - this.r - 18);
+    }
+    if (this.markT > 0) { // Mark reticle
+      const R = this.r + 10, a = G.time * 3; g.strokeStyle = '#ffd27a'; g.lineWidth = 2;
+      for (let i = 0; i < 4; i++) { const b = a + i * TAU / 4; g.beginPath(); g.moveTo(this.x + Math.cos(b) * R, this.y + Math.sin(b) * R); g.lineTo(this.x + Math.cos(b) * (R + 8), this.y + Math.sin(b) * (R + 8)); g.stroke(); }
     }
     if (this.d.boss || this.d.mini) return;
     if (this.showBar > 0 || p.lock === this) {
@@ -411,6 +431,7 @@ class Excavator extends Enemy {
     }
     if (this.dormant) return;
     if (this.flash > 0) this.flash -= dt;
+    if (this.markT > 0) this.markT -= dt;
     if (this.phase === 3 && this.state !== 'transition') { this.rockT -= dt; if (this.rockT <= 0) { this.rockT = 3.2; G.rockfall(G.player, { n: 3, r: 56, delay: 1.2, spread: 150 }, 12, this); } }
     for (const k in this.cds) this.cds[k] -= dt;
     this.stgT -= dt; if (this.stgT <= 0 && this.state !== 'broken') this.stg = Math.max(0, this.stg - this.d.poise * .12 * dt);
@@ -432,7 +453,7 @@ class Excavator extends Enemy {
     if (this.state === 'attack' && this.atk && this.atk.special === 'charge' && this.t >= this.steps[0].w * this.wmul() && this.t < this.steps[0].w * this.wmul() + this.steps[0].a && this.bumped) this.crash();
   }
   bossThink(dt) {
-    const p = G.player, d = dist(this, p), a = angTo(this, p), fa = Math.abs(angDiff(this.face, a)), ph2 = this.phase >= 2;
+    const p = G.player, q = this.tgt(), d = dist(this, q), a = angTo(this, q), fa = Math.abs(angDiff(this.face, a)), ph2 = this.phase >= 2;
     this.face = turnTo(this.face, a, dt * this.d.turn * (ph2 ? 1.25 : 1));
     const sp = this.d.speed * (ph2 ? 1.25 : 1);
     if (this.idle > 0 || p.state === 'dead') { this.idle -= dt; return d > 180 ? { x: Math.cos(a) * sp * .6, y: Math.sin(a) * sp * .6 } : null; }
@@ -458,7 +479,7 @@ class Excavator extends Enemy {
     if (!s.special) return super.updAttack(dt);
     const w = s.w * this.wmul(), T = this.t, p = G.player;
     if (s.special === 'charge') {
-      if (T < w) { if (T < w - .3) this.face = turnTo(this.face, angTo(this, p), dt * 3); this.vx = -Math.cos(this.face) * 50; this.vy = -Math.sin(this.face) * 50; }
+      if (T < w) { if (T < w - .3) this.face = turnTo(this.face, angTo(this, this.tgt()), dt * 3); this.vx = -Math.cos(this.face) * 50; this.vy = -Math.sin(this.face) * 50; }
       else if (T < w + s.a) {
         if (!this.fired) { this.fired = true; Sfx.play('charge'); }
         const sp = 640 * PACE.lunge * (this.phase >= 2 ? 1.1 : 1); this.vx = Math.cos(this.face) * sp; this.vy = Math.sin(this.face) * sp;
@@ -482,7 +503,7 @@ class Excavator extends Enemy {
         this.spinAng += dt * 14; const a = angTo(this, p), sp = 150 * PACE.move;
         this.vx = lerp(this.vx, Math.cos(a) * sp, .05); this.vy = lerp(this.vy, Math.sin(a) * sp, .05);
         this.tick -= dt;
-        if (this.tick <= 0 && dist(this, p) <= this.r + 62 + p.r) { const r = G.hitPlayer(this, { dmg: s.dmg, red: true, kb: 300, owner: this }); this.tick = .55; }
+        if (this.tick <= 0 && dist(this, p) <= this.r + 62 + p.r) { G.hitPlayer(this, { dmg: s.dmg, red: true, kb: 300, owner: this }); this.tick = .55; }
         if (Math.random() < .5) G.burst(this.x + rand(-60, 60), this.y + rand(-60, 60), 1, '#ffd27a', 200, 2, .3);
       } else if (T < w + s.a + s.r) { this.vx *= .85; this.vy *= .85; this.spinAng *= .9; }
       else { this.spinAng = 0; this.endAttack(); }
@@ -494,31 +515,36 @@ class Excavator extends Enemy {
     G.burst(this.x + Math.cos(this.face) * 50, this.y + Math.sin(this.face) * 50, 30, '#8a6a50', 300, 4, .8);
     G.toastOnce('core', 'It crashed — the core is venting. Strike it now!');
   }
+  immune() { return this.state === 'intro' || this.state === 'transition'; }
   hitMods(h, behind) {
     let dm = 1, sm = 1, tag = null;
-    if (this.state === 'intro' || this.state === 'transition') return { dm: 0, sm: 0, tag: 'shield' };
     if (this.state === 'crashed') { dm = 2; sm = 2; tag = 'core'; }
     else if (this.phase >= 2 && behind) { dm = 1.5; sm = 1.3; tag = 'core'; }
     return { dm, sm, tag };
   }
   afterHit() {
+    if (this.phaseCheck()) return;
+    if (this.state !== 'broken' && this.stg >= this.d.poise) this.breakPoise();
+  }
+  phaseCheck() {
     if (this.phase === 2 && this.hp <= this.maxHp * .25) {
       this.phase = 3; this.state = 'transition'; this.t = 0; this.atk = null; this.stg = 0; this.rockT = 2;
       G.burst(this.x, this.y, 50, '#ff6b3a', 420, 4, 1.1); G.shake(16); Sfx.play('roar');
       G.waves.push({ x: this.x, y: this.y, r: this.r, max: 260, speed: 600, thick: 30, dmg: 0, hit: false, col: '#ff6b3a' });
       G.banner = { t: 0, title: 'The Bore collapses', sub: 'Watch the ceiling — and its charges' };
-      return;
+      return true;
     }
     if (this.phase === 1 && this.hp <= this.maxHp * .5) {
       this.phase = 2; this.state = 'transition'; this.t = 0; this.atk = null; this.stg = 0;
       G.burst(this.x, this.y, 40, '#9a5530', 380, 4, 1); G.shake(14); Sfx.play('roar');
       G.waves.push({ x: this.x, y: this.y, r: this.r, max: 260, speed: 600, thick: 30, dmg: 0, hit: false, col: '#ffd27a' });
       G.banner = { t: 0, title: 'Its armour shatters', sub: 'The core is exposed — strike from behind' };
-      return;
+      return true;
     }
-    if (this.state !== 'broken' && this.stg >= this.d.poise) this.breakPoise();
+    return false;
   }
   die() {
+    if (this.dead) return;
     this.dead = true; this.deadT = 0; this.state = 'dead'; G.stats.kills++;
     if (G.player.lock === this) G.player.lock = null;
     Sfx.play('roar');
@@ -570,9 +596,9 @@ class Excavator extends Enemy {
     }
     // drills
     for (const sd of [-1, 1]) {
-      const ext = id === 'jab' && act ? 16 : 0, sw = id === 'sweep' ? (act ? lerp(-1, 1, (this.t - w) / s.a) * sd * -1.2 : wind * sd * .6) : 0;
+      const sw = id === 'sweep' ? (act ? lerp(-1, 1, (this.t - w) / s.a) * sd * -1.2 : wind * sd * .6) : 0;
       g.save(); g.translate(36, sd * 22); g.rotate(sw + sd * .08);
-      g.fillStyle = this.fc('#6c6f74'); g.beginPath(); g.moveTo(0, -12); g.lineTo(64 + ext, -1); g.lineTo(64 + ext, 1); g.lineTo(0, 12); g.fill();
+      g.fillStyle = this.fc('#6c6f74'); g.beginPath(); g.moveTo(0, -12); g.lineTo(64, -1); g.lineTo(64, 1); g.lineTo(0, 12); g.fill();
       g.strokeStyle = 'rgba(30,30,34,.7)'; g.lineWidth = 2;
       for (let k = 0; k < 5; k++) { const x = ((k * 13 + this.drill * 8) % 64); const hh = 12 * (1 - x / 64); g.beginPath(); g.moveTo(x, -hh); g.lineTo(x + 6, hh); g.stroke(); }
       g.restore();

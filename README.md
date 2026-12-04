@@ -22,7 +22,7 @@ No build step and no dependencies. Open `index.html` in a browser, or serve the 
 
 | Path | What it is |
 |---|---|
-| `js/data.js` | All tuning: player, weapons, enemies, mini-bosses, the Excavator, upgrades, map content |
+| `js/data.js` | All tuning: player, weapons, enemies, mini-bosses, the Excavator, skill tree, map content |
 | `js/world.js` | Map generation, collision, terrain rendering |
 | `js/player.js` | Player movement and combat |
 | `js/enemies.js` | Enemy AI, mini-bosses and the Excavator |

@@ -61,6 +61,8 @@ const Music = {
   tick() {
     const L = this.layer; if (!L) return;
     const c = this.ctx, M = L.M, sixteenth = 60 / M.bpm / 4, ahead = c.currentTime + .25;
+    // a background tab throttles this timer: skip the missed notes instead of playing them all at once
+    if (this.next < c.currentTime) this.next = c.currentTime + .05;
     while (this.next < ahead) {
       const i = this.step % 16, bar = Math.floor(this.step / 16), chord = M.prog[bar % M.prog.length];
       const t = this.next + (i % 2 ? M.swing * sixteenth : 0), R = M.root;

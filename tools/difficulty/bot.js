@@ -10,7 +10,7 @@ function setAim(x, y) { Input.mouse.last = now(); Input.mouse.x = G.cw / 2 + (x 
 function moveDir(a) { const c = Math.cos(a), s = Math.sin(a); if (c > .38) Input.down.right = true; if (c < -.38) Input.down.left = true; if (s > .38) Input.down.down = true; if (s < -.38) Input.down.up = true; }
 
 function makeBot(skill) {
-  return { sk: SKILL[skill], seen: new Map(), blockUntil: 0, dodged: new Set(), stats: { dodges: 0, blocks: 0, hitsTaken: 0, missed: 0 } };
+  return { sk: SKILL[skill], seen: new Map(), dodged: new Set(), stats: { dodges: 0, hitsTaken: 0, missed: 0 } };
 }
 // Does attack step s of enemy e threaten the player where it stands?
 function threatens(e, s, P) {
@@ -62,9 +62,7 @@ function botStep(bot, scope) {
   }
 
   if (sk.panic && P.state === 'free' && Math_random() < sk.panic / 60) { moveDir(Math.random() * TAU); Input.buf.dodge = now(); return; }
-  if (G.time < bot.blockUntil) { Input.down.block = true; const e = foes[0]; if (e) setAim(e.x, e.y); return; }
   if (act) {
-    if (act.type === 'block') { bot.blockUntil = act.until; Input.down.block = true; setAim(act.e.x, act.e.y); bot.stats.blocks++; return; }
     if (act.type === 'flee') { moveDir(angTo(act.from, P)); return; }
     let a;
     if (act.type === 'dodge') { const s = act.s, e = act.e;

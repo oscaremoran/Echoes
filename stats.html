@@ -55,7 +55,7 @@ tbody tr:hover td{background:#2a1f1b}
 </header>
 <nav aria-label="Sections"><div class="scroll">
   <a href="#ttk">Time to kill</a><a href="#difficulty">Difficulty tests</a><a href="#player">Player</a><a href="#weapons">Weapons</a>
-  <a href="#perks">Upgrades</a><a href="#enemies">Enemies</a><a href="#attacks">Enemy attacks</a><a href="#boss">Excavator</a><a href="#world">World</a>
+  <a href="#perks">Skill tree</a><a href="#enemies">Enemies</a><a href="#attacks">Enemy attacks</a><a href="#boss">Excavator</a><a href="#world">World</a>
 </div></nav>
 
 <section id="ttk" class="band">
@@ -87,8 +87,8 @@ tbody tr:hover td{background:#2a1f1b}
 </section>
 
 <section id="perks" class="band">
-  <h2>Upgrades</h2>
-  <p>Defeating a mini-boss or the Excavator offers three of these at random; each can be taken once. Finishers also refill <span id="finAmmo"></span> pulse rounds (up to <span id="ammoMax"></span>).</p>
+  <h2>Skill tree</h2>
+  <p>Each mini-boss and the Excavator grants one skill point (four in all), spent at the tree after the kill or at any Resonance Station. Within a branch, each tier needs the one before it. Finishers also refill <span id="finAmmo"></span> pulse rounds (up to <span id="ammoMax"></span>).</p>
   <div class="scroll"><table id="perkT"></table></div>
 </section>
 
@@ -200,7 +200,7 @@ const chain = w => { let t = 0, dmg = 0; w.light.forEach((a, i) => { dmg += a.dm
 // ── upgrades
 {
   $('finAmmo').textContent = PISTOL.finisherAmmo; $('ammoMax').textContent = PISTOL.max;
-  table('perkT', [['Upgrade'], ['Effect']], PERKS.map(p => `<tr><td>${esc(p.name)}</td><td style="white-space:normal">${esc(p.desc)}</td></tr>`));
+  table('perkT', [['Branch'], ['Tier', 'n'], ['Upgrade'], ['Effect']], PERKS.map(p => `<tr><td>${esc(BRANCHES.find(b => b.id === p.branch).name)}</td><td class="n">${p.tier}</td><td>${esc(p.name)}</td><td style="white-space:normal">${esc(p.desc)}</td></tr>`));
 }
 
 // ── enemies
