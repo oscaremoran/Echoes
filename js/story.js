@@ -88,6 +88,8 @@ const Story = {
   hasNews() { const q = this.q(); return !q.relay || (q.relay === 'active' && (q.coils || 0) >= 3); },
 
   // ── Vance in the Deep Bore: pinned through the fight, then he confronts you, then he follows you or he doesn't
+  // someone still has something to say: Vance's radio, or his confrontation after the Excavator falls
+  busy() { return !!this.cur || this.radioQ.length > 0 || (G.save.bossDead && !this.q().deal); },
   nearVance(p) { return G.save.bossDead && !this.q().deal && dist(p, this.vance) < 70; },
   update(dt) {
     const S = G.save, q = this.q(), V = this.vance, p = G.player;
@@ -96,7 +98,7 @@ const Story = {
       const d = dist(V, p);
       if (d > 60 && d < 700) this.step(V, angTo(V, p), 70 * dt);
       if (this.confrontT === null) this.confrontT = 1.6;
-      if (!G.uiOpen && !G.dying && G.perkPending <= 0 && this.confrontT > 0 && (this.confrontT -= dt) <= 0) this.confront();
+      if (!G.uiOpen && !G.dying && this.confrontT > 0 && (this.confrontT -= dt) <= 0) this.confront();
     } else if (q.deal !== 'leave') { // partners: he tags along behind you
       const d = dist(V, p);
       if (d > 900) { V.x = p.x - Math.cos(p.face) * 60; V.y = p.y - Math.sin(p.face) * 60; }
@@ -113,6 +115,7 @@ const Story = {
       const ids = ['deal', 'leave'].concat(q.relay === 'done' ? ['call'] : []);
       UI.choice('What do you do?', ids.map(id => [id, ENDING.choices[id]]), id => {
         q.deal = id; G.persist(); Sfx.play('station');
+        G.perkPending = Math.min(G.perkPending, .8); // the skill point from the Excavator, once he's done
         UI.dialog({ name: 'Vance', role: 'Rival salvager' }, ENDING.reply[id], () => G.toast('The blast door to the east is open — the Verdant lies beyond', 4));
       });
     });

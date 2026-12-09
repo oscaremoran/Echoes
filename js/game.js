@@ -308,7 +308,8 @@ Object.assign(G, {
     this.mouseW.x = (Input.mouse.x - this.cw / 2) / this.scale + this.cam.x;
     this.mouseW.y = (Input.mouse.y - this.ch / 2) / this.scale + this.cam.y;
     if (this.dying) { this.deathT += rdt; if (this.deathT > 2.8) this.respawn(); }
-    if (this.perkPending > 0 && !this.dying) { this.perkPending -= rdt; if (this.perkPending <= 0) UI.skillTree(); }
+    // the skill tree waits until the talking is done
+    if (this.perkPending > 0 && !this.dying && !Story.busy()) { this.perkPending -= rdt; if (this.perkPending <= 0) UI.skillTree(); }
     if (dt > 0) {
       p.update(dt);
       for (const e of this.enemies) if (e.d.boss || e.state !== 'idle' || (Math.abs(e.x - p.x) < 1200 && Math.abs(e.y - p.y) < 900)) e.update(dt);
