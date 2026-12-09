@@ -299,6 +299,7 @@ Object.assign(G, {
       Music.update(this); return;
     }
     Story.updRadio(rdt);
+    if (Story.cur) { Music.update(this); return; } // Vance is talking: the game holds still until he's done
     if (this.slowT > 0) this.slowT -= rdt;
     let dt = rdt * (this.slowT > 0 ? .35 : 1);
     if (this.hitstop > 0) { if (Input.peek('dodge', .05)) this.hitstop = 0; else { this.hitstop -= rdt; dt = 0; } }
@@ -446,7 +447,7 @@ Object.assign(G, {
   // ── rendering
   render() {
     const c = this.cv, g = this.g, k = this.dpr * this.scale, p = this.player;
-    const sh = this.uiOpen ? 0 : this.shakeV, sx = (Math.random() - .5) * sh * 2, sy = (Math.random() - .5) * sh * 2, cx = this.cam.x + sx, cy = this.cam.y + sy;
+    const sh = this.uiOpen || Story.scene || Story.cur ? 0 : this.shakeV, sx = (Math.random() - .5) * sh * 2, sy = (Math.random() - .5) * sh * 2, cx = this.cam.x + sx, cy = this.cam.y + sy;
     g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#1c1412'; g.fillRect(0, 0, c.width, c.height);
     g.setTransform(k, 0, 0, k, c.width / 2 - cx * k, c.height / 2 - cy * k);
     const vw = this.cw / this.scale, vh = this.ch / this.scale, x0 = cx - vw / 2, y0 = cy - vh / 2;
@@ -686,7 +687,8 @@ const HUD = {
     g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.6)'; g.fillText(`Experience · Level ${S.level}`, W - 24, 56);
     if (S.drop) { g.fillStyle = '#7ff7e4'; g.fillText(`${S.drop.amt} waiting where you fell`, W - 24, 74); }
     const rg = Gm.region && Gm.region.name, nl = Gm.gateLeft && rg ? Gm.gateLeft[rg] : null;
-    if (nl) { g.textAlign = 'center'; g.font = F(600, 15); g.fillStyle = '#ffb26b'; g.fillText(`Clear the area to open the way on · ${nl} ${nl === 1 ? 'enemy' : 'enemies'} left`, W / 2, 30); }
+    const talk = !!Story.cur; // while Vance talks, only his line and your vitals stay on screen
+    if (nl && !talk) { g.textAlign = 'center'; g.font = F(600, 15); g.fillStyle = '#ffb26b'; g.fillText(`Clear the area to open the way on · ${nl} ${nl === 1 ? 'enemy' : 'enemies'} left`, W / 2, 30); }
     g.fillStyle = 'rgba(239,230,214,.45)'; g.fillText('M  map · Esc  controls', W - 24, H - 20);
     // lost experience: an arrow at the screen edge points to it whenever it is out of view
     if (S.drop && !Gm.dying) {
@@ -709,14 +711,14 @@ const HUD = {
       bar(bx, yy + 16, bw, 3, B.stg / B.d.poise, B.state === 'broken' ? '#7ff7e4' : '#e8d48a');
     }
     // interaction prompt
-    const it = !Gm.dying && !Story.scene && Gm.nearInteract();
+    const it = !Gm.dying && !Story.scene && !talk && Gm.nearInteract();
     if (it) { g.textAlign = 'center'; g.font = F(600, 16); const s = `F   ${it.label}`, w = g.measureText(s).width + 28; g.fillStyle = 'rgba(20,14,12,.82)'; g.fillRect(W / 2 - w / 2, H - 150, w, 34); g.fillStyle = '#7ff7e4'; g.fillText(s, W / 2, H - 128); }
     // toasts
     g.textAlign = 'center'; g.font = F(500, 16);
-    Gm.toasts.forEach((t, i) => { const a = Math.min(1, t.t * 4, (t.dur - t.t) * 2); g.globalAlpha = a; const w = Math.min(W - 40, g.measureText(t.msg).width + 30); g.fillStyle = 'rgba(20,14,12,.8)'; g.fillRect(W / 2 - w / 2, 92 + i * 38, w, 30); g.fillStyle = '#efe6d6'; g.fillText(t.msg, W / 2, 112 + i * 38, W - 60); });
+    if (!talk) Gm.toasts.forEach((t, i) => { const a = Math.min(1, t.t * 4, (t.dur - t.t) * 2); g.globalAlpha = a; const w = Math.min(W - 40, g.measureText(t.msg).width + 30); g.fillStyle = 'rgba(20,14,12,.8)'; g.fillRect(W / 2 - w / 2, 92 + i * 38, w, 30); g.fillStyle = '#efe6d6'; g.fillText(t.msg, W / 2, 112 + i * 38, W - 60); });
     g.globalAlpha = 1;
     // region / boss banner
-    if (Gm.banner) {
+    if (Gm.banner && !talk) {
       const b = Gm.banner, a = Math.min(1, b.t * 2, (3.4 - b.t) * 1.5); g.globalAlpha = clamp(a, 0, 1);
       g.font = F(700, 44); g.fillStyle = '#f3e7d2'; g.fillText(b.title, W / 2, H * .34);
       g.fillStyle = '#c08a4e'; g.fillRect(W / 2 - 120, H * .34 + 14, 240, 2);

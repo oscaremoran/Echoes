@@ -24,7 +24,11 @@ const Story = {
     for (const t of RADIO[key] || []) this.radioQ.push(t);
   },
   updRadio(rdt) {
-    if (this.cur) { this.cur.t += rdt; if (this.cur.t >= this.cur.dur) { this.cur = null; this.gap = .35; } return; }
+    if (this.cur) { // the game is paused while he talks; F, Space or a click moves on
+      this.cur.t += rdt;
+      if (this.cur.t >= this.cur.dur || (this.cur.t > .3 && (Input.take('interact') || Input.take('dodge') || Input.take('light')))) { this.cur = null; this.gap = .35; Input.clear(); }
+      return;
+    }
     if ((this.gap -= rdt) > 0 || !this.radioQ.length) return;
     const text = this.radioQ.shift(); this.cur = { text, t: 0, dur: text === '[static]' ? 1.4 : 2.2 + text.length * .045 }; Sfx.play('radio');
   },
@@ -266,12 +270,13 @@ const Story = {
     }
     const R = this.cur; if (!R) return;
     const a = clamp(Math.min(R.t * 5, (R.dur - R.t) * 4), 0, 1), stat = R.text === '[static]';
-    g.save(); g.globalAlpha = a; g.font = F(500, 17);
-    const lines = stat ? ['— static —'] : wrap(R.text, Math.min(560, W - 80)), bw = Math.min(600, W - 40), bh = 34 + lines.length * 23, by = H - 190 - bh;
+    g.save(); g.globalAlpha = a; g.fillStyle = 'rgba(10,6,5,.45)'; g.fillRect(0, 0, W, H); g.font = F(500, 17);
+    const lines = stat ? ['— static —'] : wrap(R.text, Math.min(560, W - 80)), bw = Math.min(600, W - 40), bh = 48 + lines.length * 23, by = H - 190 - bh;
     g.fillStyle = 'rgba(20,14,12,.86)'; g.fillRect(W / 2 - bw / 2, by, bw, bh); g.fillStyle = '#ffb26b'; g.fillRect(W / 2 - bw / 2, by, 3, bh);
     g.textAlign = 'left'; g.font = F(700, 12); g.fillStyle = '#ffb26b'; g.fillText('VANCE · RADIO', W / 2 - bw / 2 + 16, by + 19);
     for (let i = 0; i < 4; i++) { const h = 3 + Math.abs(Math.sin(G.time * 17 + i * 1.7)) * 8; g.fillRect(W / 2 + bw / 2 - 40 + i * 6, by + 16 - h, 3, h); }
     g.font = F(500, 17); g.fillStyle = stat ? '#8ff7ff' : '#efe6d6'; lines.forEach((s, i) => g.fillText(s, W / 2 - bw / 2 + 16, by + 42 + i * 23));
+    g.textAlign = 'right'; g.font = F(500, 12); g.fillStyle = 'rgba(239,230,214,.5)'; g.fillText('F · continue', W / 2 + bw / 2 - 12, by + bh - 8);
     g.restore();
   }
 };
