@@ -259,22 +259,15 @@ const RELAY_TEXT = {
 };
 // Vance is pinned under the rocks at the Deep Bore's north-west edge (tiles)
 const VANCE_SPOT = { x: 121, y: 57 };
-// The ending: the confrontation after the Excavator falls, the choice, and the end screen
+// The ending: the confrontation after the Excavator falls (he talks you into splitting it) and the end screen
 const ENDING = {
   confront: ['[The Excavator crashes down. Its core rolls to your feet. Vance drags himself out of the rubble with his pistol up.]',
-    'VANCE: So. Here’s the thing.',
+    'So. Here’s the thing.',
     '[The core cracks. Inside is a sliver of etched metal: a map fragment, one of five. It points into the Verdant.]',
-    'VANCE: …He’s paying for all five. Of course he is.'],
-  choices: { deal: 'Fifty-fifty', leave: 'Leave him', call: 'Play him the call' },
-  reply: {
-    deal: ['VANCE: Partners. Don’t make it weird.'],
-    leave: ['VANCE: Hey. HEY. I shot you down one time—'],
-    call: ['[Halvorsen, from the relay recording] When he delivers, clean up the salvager.', 'VANCE: …Okay. New plan. We rob Halvorsen.']
-  },
+    '…He’s paying for all five. Of course he is.'],
+  reply: ['Fifty-fifty. Partners. Don’t make it weird.'],
   open: 'The Excavator Core is in your pack. Inside it is one fifth of a map.',
   deal: 'Vance limps after you to the blast door, already arguing about what fifty-fifty means.',
-  leave: 'You left Vance in the Bore. Behind you, his radio crackles: “I’ll find you, claim-jumper.”',
-  call: 'Vance played Halvorsen’s call twice. The second time he didn’t say anything at all. Four pieces to go, and then you rob Halvorsen.',
   close: 'The Verdant waits. So does Halvorsen.'
 };
 

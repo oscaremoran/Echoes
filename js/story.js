@@ -1,45 +1,43 @@
 'use strict';
 // ── Story: THE BIG SCORE (text in data.js: RADIO, SCENES, CALL, RELAY_TEXT, VANCE_SPOT, ENDING).
 // Vance talks over the radio; his dead crew's last-cams replay as holograms where it happened; Kestrel's relay, once
-// its three coils are back, taps Vance's channel; after the Excavator falls, Vance confronts you and you choose.
+// its three coils are back, taps Vance's channel; after the Excavator falls, Vance confronts you and you split it.
 // State lives in G.save.q:
 //   heard — radio keys already played · seen — last-cams watched · relay — 'active' | 'done' · coils — carried
-//   deal — your answer to Vance: 'deal' | 'leave' | 'call'
+//   deal — 'deal' once Vance has talked you into splitting it
 const RELAY = { x: 61, y: 33, name: 'Relay K-7', role: 'Kestrel maintenance terminal' };
 const SPEAKER_COL = { VANCE: '#ffb26b', 'VANCE (radio)': '#ffb26b', PIKE: '#7ff7e4', REYES: '#7ff7e4' };
 
 const Story = {
-  radioQ: [], cur: null, gap: 0, transient: {}, scene: null, vance: null, confrontT: null, lastTaunt: -1,
+  radioQ: [], gap: 0, transient: {}, scene: null, vance: null, confrontT: null, lastTaunt: -1,
   q() { const S = G.save; return S.q || (S.q = {}); },
   seen() { const q = this.q(); return q.seen || (q.seen = {}); },
   reset() { // a fresh session (new game or continue)
-    this.radioQ = []; this.cur = null; this.gap = 1.2; this.transient = {}; this.scene = null; this.confrontT = null;
+    this.radioQ = []; this.gap = 1.2; this.transient = {}; this.scene = null; this.confrontT = null;
     this.vance = { x: T2P(VANCE_SPOT.x), y: T2P(VANCE_SPOT.y), face: .6, walk: 0 };
   },
 
-  // ── Vance's radio. once: play only the first time ever (saved); otherwise once per life (boss lines)
+  // ── Vance's radio: each line plays in the conversation panel, which pauses the game.
+  // once: play only the first time ever (saved); otherwise once per life (boss lines)
   radio(key, once = true) {
     const q = this.q(), H = q.heard || (q.heard = {});
     if (once) { if (H[key]) return; H[key] = true; G.persist(); } else { if (this.transient[key]) return; this.transient[key] = true; }
-    for (const t of RADIO[key] || []) this.radioQ.push(t);
+    if (RADIO[key]) this.radioQ.push(RADIO[key]);
   },
   updRadio(rdt) {
-    if (this.cur) { // the game is paused while he talks; F, Space or a click moves on
-      this.cur.t += rdt;
-      if (this.cur.t >= this.cur.dur || (this.cur.t > .3 && (Input.take('interact') || Input.take('dodge') || Input.take('light')))) { this.cur = null; this.gap = .35; Input.clear(); }
-      return;
-    }
-    if ((this.gap -= rdt) > 0 || !this.radioQ.length) return;
-    const text = this.radioQ.shift(); this.cur = { text, t: 0, dur: text === '[static]' ? 1.4 : 2.2 + text.length * .045 }; Sfx.play('radio');
+    if (G.uiOpen || this.scene || !this.radioQ.length || (this.gap -= rdt) > 0) return;
+    const lines = this.radioQ.shift(); Sfx.play('radio');
+    UI.dialog(this.VANCE_TALK, lines, () => { this.gap = .35; });
   },
+  VANCE_TALK: { name: 'Vance', role: 'On the radio', human: true },
   onRegion(name) { const k = { 'Dust Flats': 'flats', 'Relay Outpost Kestrel': 'kestrel', 'Open-Cut Quarry': 'quarry', 'Excavation Shaft': 'shaft' }[name]; if (k) this.radio(k); },
   onMini(type) { if (type !== 'alpha' || this.seen().reyes2) this.radio(type); },
   onBoss(phase) { this.radio(phase > 1 ? 'boss' + phase : 'boss', false); },
   onDeath() {
-    if (G.bossActive) { this.radioQ = []; this.radio('bossDeath', false); return; }
+    if (G.bossActive) { this.radioQ = []; this.radio('bossDeath', false); this.gap = 1.2; return; }
     if (G.save.bossDead || Math.random() < .5) return;
     let i; do i = Math.floor(Math.random() * RADIO.taunts.length); while (i === this.lastTaunt && RADIO.taunts.length > 1);
-    this.lastTaunt = i; this.radioQ.push(RADIO.taunts[i]);
+    this.lastTaunt = i; this.radioQ.push([RADIO.taunts[i]]); this.gap = 1.2; // after the fall has sunk in
   },
   onRespawn() { this.transient = {}; },
   onPickup(k) {
@@ -83,13 +81,13 @@ const Story = {
   },
   endingHTML() {
     const q = this.q();
-    return [ENDING.open, ENDING[q.deal] || ENDING.leave, ENDING.close].map(t => `<p>${t}</p>`).join('');
+    return [ENDING.open, ENDING.deal, ENDING.close].map(t => `<p>${t}</p>`).join('');
   },
   hasNews() { const q = this.q(); return !q.relay || (q.relay === 'active' && (q.coils || 0) >= 3); },
 
   // ── Vance in the Deep Bore: pinned through the fight, then he confronts you, then he follows you or he doesn't
   // someone still has something to say: Vance's radio, or his confrontation after the Excavator falls
-  busy() { return !!this.cur || this.radioQ.length > 0 || (G.save.bossDead && !this.q().deal); },
+  busy() { return this.radioQ.length > 0 || (G.save.bossDead && !this.q().deal); },
   nearVance(p) { return G.save.bossDead && !this.q().deal && dist(p, this.vance) < 70; },
   update(dt) {
     const S = G.save, q = this.q(), V = this.vance, p = G.player;
@@ -99,7 +97,7 @@ const Story = {
       if (d > 60 && d < 700) this.step(V, angTo(V, p), 70 * dt);
       if (this.confrontT === null) this.confrontT = 1.6;
       if (!G.uiOpen && !G.dying && this.confrontT > 0 && (this.confrontT -= dt) <= 0) this.confront();
-    } else if (q.deal !== 'leave') { // partners: he tags along behind you
+    } else { // partners: he tags along behind you
       const d = dist(V, p);
       if (d > 900) { V.x = p.x - Math.cos(p.face) * 60; V.y = p.y - Math.sin(p.face) * 60; }
       else if (d > 70) this.step(V, angTo(V, p), Math.min(d - 60, 280 * dt));
@@ -109,15 +107,12 @@ const Story = {
     const nx = V.x + Math.cos(a) * n, ny = V.y + Math.sin(a) * n; V.face = a;
     if (!World.solidPx(nx, V.y)) V.x = nx; if (!World.solidPx(V.x, ny)) V.y = ny; V.walk += n * .15;
   },
-  confront() {
-    const q = this.q();
-    UI.dialog({ name: 'Vance', role: 'Rival salvager' }, ENDING.confront, () => {
-      const ids = ['deal', 'leave'].concat(q.relay === 'done' ? ['call'] : []);
-      UI.choice('What do you do?', ids.map(id => [id, ENDING.choices[id]]), id => {
-        q.deal = id; G.persist(); Sfx.play('station');
-        G.perkPending = Math.min(G.perkPending, .8); // the skill point from the Excavator, once he's done
-        UI.dialog({ name: 'Vance', role: 'Rival salvager' }, ENDING.reply[id], () => G.toast('The blast door to the east is open — the Verdant lies beyond', 4));
-      });
+  confront() { // no choice: you split it with him
+    const q = this.q(), who = { name: 'Vance', role: 'In the Deep Bore', human: true };
+    UI.dialog(who, ENDING.confront.concat(ENDING.reply), () => {
+      q.deal = 'deal'; G.persist(); Sfx.play('station');
+      G.perkPending = Math.min(G.perkPending, .8); // the skill point from the Excavator, once he's done
+      G.toast('The blast door to the east is open — the Verdant lies beyond', 4);
     });
   },
 
@@ -126,7 +121,7 @@ const Story = {
     const D = SCENES[id]; this.seen()[id] = true; G.persist();
     const actors = Object.entries(D.actors).map(([name, a]) => ({ name, a, e: a.k === 'human' ? null : new Enemy(a.k, 0, 0), x: 0, y: 0, face: 0, walk: 0, on: false }));
     this.scene = { D, id, t: 0, actors, shots: [], rings: [], parts: [], staticT: 0, door: null };
-    this.cur = null; G.banner = null; Input.clear(); Sfx.play('radio'); this.posActors(0, 0);
+    G.banner = null; Input.clear(); Sfx.play('radio'); this.posActors(0, 0);
   },
   keyPos(keys, t) {
     if (t <= keys[0][0]) return [keys[0][1], keys[0][2]];
@@ -271,15 +266,5 @@ const Story = {
       const vg = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.max(W, H) * .7); vg.addColorStop(0, 'rgba(0,20,20,0)'); vg.addColorStop(1, 'rgba(0,30,28,.45)'); g.fillStyle = vg; g.fillRect(0, 0, W, H);
       return;
     }
-    const R = this.cur; if (!R) return;
-    const a = clamp(Math.min(R.t * 5, (R.dur - R.t) * 4), 0, 1), stat = R.text === '[static]';
-    g.save(); g.globalAlpha = a; g.fillStyle = 'rgba(10,6,5,.45)'; g.fillRect(0, 0, W, H); g.font = F(500, 17);
-    const lines = stat ? ['— static —'] : wrap(R.text, Math.min(560, W - 80)), bw = Math.min(600, W - 40), bh = 48 + lines.length * 23, by = H - 190 - bh;
-    g.fillStyle = 'rgba(20,14,12,.86)'; g.fillRect(W / 2 - bw / 2, by, bw, bh); g.fillStyle = '#ffb26b'; g.fillRect(W / 2 - bw / 2, by, 3, bh);
-    g.textAlign = 'left'; g.font = F(700, 12); g.fillStyle = '#ffb26b'; g.fillText('VANCE · RADIO', W / 2 - bw / 2 + 16, by + 19);
-    for (let i = 0; i < 4; i++) { const h = 3 + Math.abs(Math.sin(G.time * 17 + i * 1.7)) * 8; g.fillRect(W / 2 + bw / 2 - 40 + i * 6, by + 16 - h, 3, h); }
-    g.font = F(500, 17); g.fillStyle = stat ? '#8ff7ff' : '#efe6d6'; lines.forEach((s, i) => g.fillText(s, W / 2 - bw / 2 + 16, by + 42 + i * 23));
-    g.textAlign = 'right'; g.font = F(500, 12); g.fillStyle = 'rgba(239,230,214,.5)'; g.fillText('F · continue', W / 2 + bw / 2 - 12, by + bh - 8);
-    g.restore();
   }
 };
