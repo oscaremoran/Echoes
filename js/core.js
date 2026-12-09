@@ -123,6 +123,7 @@ const Sfx = {
       case 'discharge': this.tone(1600, .6, 'sawtooth', .07, 200); this.noise(.5, .25, 1800, .5); break;
       case 'chargeup': this.tone(500, .12, 'triangle', .06, 1400); break;
       case 'bigshot': this.tone(1400, .25, 'sawtooth', .08, 160); this.noise(.18, .22, 2400, .8); break;
+      case 'radio': this.noise(.16, .07, 2600, 2.5); this.tone(1800, .05, 'square', .02, 0, .12); break;
       case 'roar': this.tone(55, 1.4, 'sawtooth', .16, 90); this.noise(1.2, .2, 400, .4); break;
     }
   }

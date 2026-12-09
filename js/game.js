@@ -43,6 +43,7 @@ Object.assign(G, {
         const f = freshSave(), o = Object.assign(f, s, { cleared: s.cleared || {}, minis: s.minis || {}, perks: s.perks || {}, q: s.q || {} });
         let refund = 0; for (const k in o.perks) if (!PERKS.some(p => p.id === k)) { delete o.perks[k]; refund++; } // retired skills give their point back
         // saves from before the skill tree: one point per guardian and the Excavator, minus skills already taken
+        if (s.read && s.read.scout) o.taken.drum = true; // the old scout-drone log already gave its ammunition drum
         if (s.sp === undefined) o.sp = Math.max(0, Object.keys(o.minis).length + (o.bossDead ? 1 : 0) - Object.keys(o.perks).length);
         else o.sp += refund;
         return o;
@@ -75,8 +76,8 @@ Object.assign(G, {
     this.cam.x = this.player.x; this.cam.y = this.player.y; this.hpTrail = this.player.hp;
     this.bossSealed = false; this.bossActive = false; this.dying = false; this.ended = false; this.region = null;
     this.parts = []; this.nums = []; this.rings = []; this.decals = []; this.ghosts = []; this.toasts = [];
-    this.respawnEnemies(); this.running = true;
-    if (!save) { this.toast('Survey Pod 9 is wrecked. Head north-east across the Dust Flats.', 4); this.toast('Read the ground markings — they teach the basics.', 4); }
+    this.respawnEnemies(); this.running = true; Story.reset();
+    if (!save) { this.toast('Your skiff is wrecked. Vance’s crew is somewhere ahead — head north-east across the Dust Flats.', 5); this.toast('Read the ground markings — they teach the basics.', 4); Story.radio('open'); }
     this.persist();
   },
   // keepRegion: the area you're resting in — its enemies are left exactly as they are (dead stay dead)
@@ -215,10 +216,11 @@ Object.assign(G, {
     const p = this.player;
     const fe = this.finisherTarget(); if (fe) return { type: 'fin', e: fe, label: 'Finisher' };
     if (Story.near(p)) return { type: 'terminal', label: 'Use Relay K-7 terminal' };
+    if (Story.nearVance(p)) return { type: 'vance', label: 'Talk to Vance' };
     for (const s of STATIONS) if (Math.hypot(p.x - T2P(s.x), p.y - T2P(s.y)) < 56) return { type: 'station', s, label: this.save.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station' };
     for (const k of PICKUPS) {
-      if (k.kind === 'ammo' || (k.kind !== 'log' && this.save.taken[k.id]) || !Story.avail(k)) continue;
-      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'log' ? 'Read: ' + LOGS[k.log].t : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : k.kind === 'coil' ? 'Take relay coil' : 'Take medical injector' };
+      if (k.kind === 'ammo' || (k.kind !== 'cam' && this.save.taken[k.id])) continue;
+      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'cam' ? 'Watch: ' + SCENES[k.scene].name : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : k.kind === 'coil' ? 'Take relay coil' : k.kind === 'drum' ? 'Take pulse ammunition drum' : 'Take medical injector' };
     }
     return null;
   },
@@ -226,12 +228,13 @@ Object.assign(G, {
     const it = this.nearInteract(); if (!it) { this.player.tryAbility(); return; }
     if (it.type === 'fin') this.player.startFinisher(it.e);
     else if (it.type === 'terminal') Story.useTerminal();
+    else if (it.type === 'vance') Story.confront();
     else if (it.type === 'station') this.rest(it.s);
     else this.takePickup(it.k);
   },
   takePickup(k) {
     const S = this.save;
-    if (k.kind === 'log') { Story.readLog(k); return; }
+    if (k.kind === 'cam') { Story.playScene(k.scene); return; }
     S.taken[k.id] = true; Sfx.play('pickup'); this.burst(T2P(k.x), T2P(k.y), 16, '#5ff2d6', 140, 2, .6);
     Story.onPickup(k);
     if (k.kind === 'weapon') {
@@ -240,6 +243,7 @@ Object.assign(G, {
       else this.toast(`${WEAPONS[k.w].name} stored — change loadout at a Resonance Station`, 4);
       this.toast(WEAPONS[k.w].blurb, 5);
     } else if (k.kind === 'injector') { S.maxInj++; S.inj++; this.toast(`Medical injector found — you now carry ${S.maxInj}`, 3.5); }
+    else if (k.kind === 'drum') { S.ammoBonus = (S.ammoBonus || 0) + 8; S.ammo += 8; this.toast('Pulse ammunition drum — rounds you can carry +8', 3.5); }
     else if (k.kind === 'vigor') { S.vigor = (S.vigor || 0) + 1; this.player.hp += PLAYER.vigorHp; this.toast(`Vigor graft — maximum health +${PLAYER.vigorHp}`, 3.5); }
     this.persist();
   },
@@ -263,31 +267,38 @@ Object.assign(G, {
     this.lostDrop = !!S.drop;
     S.drop = S.xp > 0 ? { x: p.x, y: p.y, amt: S.xp } : null;
     if (this.bossActive) S.drop = S.xp > 0 ? { x: T2P(112), y: T2P(59), amt: S.xp } : null; // keep it reachable outside the sealed arena
-    S.xp = 0;
+    S.xp = 0; Story.onDeath();
   },
   respawn() {
     const S = this.save, st = STATIONS.find(s => s.id === S.station) || STATIONS[0], p = new Player(T2P(st.x), T2P(st.y) + 40);
     p.res = 0; this.player = p; S.inj = S.maxInj; S.ammo = Math.max(S.ammo, this.ammoMax()); this.hazards = [];
     this.bossSealed = false; this.bossActive = false; this.dying = false;
-    this.respawnEnemies(); this.cam.x = p.x; this.cam.y = p.y; this.hpTrail = p.hp; this.persist();
+    this.respawnEnemies(); this.cam.x = p.x; this.cam.y = p.y; this.hpTrail = p.hp; this.persist(); Story.onRespawn();
     if (this.lostDrop) this.toast('Your earlier unrecovered experience is gone', 3);
     if (S.drop) this.toast(`${S.drop.amt} experience waits where you fell`, 3.5);
   },
   startBoss() {
     this.bossActive = true; this.bossSealed = true; this.boss.wake();
-    this.banner = { t: 0, title: 'The Excavator', sub: 'Autonomous mining rig — Region 1' };
+    this.banner = { t: 0, title: 'The Excavator', sub: 'Autonomous mining rig — Region 1' }; Story.onBoss(1);
   },
   onBossDead() {
     const S = this.save; S.bossDead = true; S.core = true; S.xp += this.boss.d.xp;
     this.bossSealed = false; this.bossActive = false;
     S.sp = (S.sp || 0) + 1;
     this.banner = { t: 0, title: 'Excavator silenced', sub: 'Acquired: Excavator Core · 3000 experience · skill point earned' }; this.perkPending = 2;
-    this.toast('The blast door to the east has opened', 4); this.persist();
+    this.persist();
   },
 
   // ── simulation
   update(rdt) {
     Input.tick();
+    if (Story.scene) { // a last-cam replay: the world holds still and the camera watches the hologram
+      this.time += rdt; Story.updScene(rdt); const sc = Story.scene;
+      if (sc) { const k = 1 - Math.exp(-4 * rdt); this.cam.x = lerp(this.cam.x, T2P(sc.D.cam[0]), k); this.cam.y = lerp(this.cam.y, T2P(sc.D.cam[1]), k); }
+      for (const t of this.toasts) t.t += rdt; this.toasts = this.toasts.filter(t => t.t < t.dur);
+      Music.update(this); return;
+    }
+    Story.updRadio(rdt);
     if (this.slowT > 0) this.slowT -= rdt;
     let dt = rdt * (this.slowT > 0 ? .35 : 1);
     if (this.hitstop > 0) { if (Input.peek('dodge', .05)) this.hitstop = 0; else { this.hitstop -= rdt; dt = 0; } }
@@ -309,7 +320,7 @@ Object.assign(G, {
         if (ec.t <= 0 && !ec.done) { ec.done = true; if (!ec.e.dead) { ec.e.takeHit(ec.hit); this.num(ec.e.x, ec.e.y - ec.e.r - 40, 'Echo', '#7ff7e4'); this.ring(ec.e.x, ec.e.y, ec.e.r + 14, '#7ff7e4'); Sfx.play('core'); } }
       }
       this.echoes = this.echoes.filter(ec => ec.t > -.2);
-      this.triggers();
+      this.triggers(); Story.update(dt);
       if ((this.revealT -= dt) <= 0) { this.revealT = .2; this.reveal(p.x, p.y); }
     }
     for (const q of this.parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= Math.exp(-4 * dt); q.vy *= Math.exp(-4 * dt); q.life -= dt; }
@@ -412,7 +423,7 @@ Object.assign(G, {
       S.taken[k.id] = true; S.ammo = Math.min(this.ammoMax(), S.ammo + k.n); Sfx.play('pickup'); this.toast(`Pulse rounds +${k.n}`, 1.8); this.persist(); }
     // regions
     const tx = p.x / TILE, ty = p.y / TILE, reg = REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1);
-    if (reg && reg !== this.region) { this.region = reg; if (!this.bossActive) this.banner = { t: 0, title: reg.name, sub: 'The Frontier' }; }
+    if (reg && reg !== this.region) { this.region = reg; if (!this.bossActive) this.banner = { t: 0, title: reg.name, sub: 'The Frontier' }; Story.onRegion(reg.name); }
     this.dark = lerp(this.dark, reg ? reg.dark : 0, .03);
     // area gates: open for good once every enemy from that area is dead
     this.gateLeft = {};
@@ -462,7 +473,7 @@ Object.assign(G, {
     }
     for (const gh of this.ghosts) { g.fillStyle = `rgba(127,247,228,${.35 * (1 - gh.t / .25)})`; g.beginPath(); g.arc(gh.x, gh.y, 12, 0, TAU); g.fill(); }
     const ents = this.enemies.filter(e => vis(e, 120)); ents.push(p); ents.sort((a, b) => a.y - b.y);
-    for (const e of ents) { if (e === p && this.dying && this.deathT > .6) continue; e.draw(g); }
+    for (const e of ents) { if (e === p && this.dying && this.deathT > .6) continue; if (Story.scene && e !== p) g.globalAlpha = .3; e.draw(g); g.globalAlpha = 1; } // real enemies fade while a replay plays
     this.drawSwing(g);
     for (const pr of this.projs) if (vis(pr) && pr.slash) { // Arc Thrust crescent
       g.save(); g.translate(pr.x, pr.y); g.rotate(Math.atan2(pr.vy, pr.vx)); g.globalAlpha = clamp(pr.life / .2, 0, 1);
@@ -488,6 +499,7 @@ Object.assign(G, {
     for (const e of this.enemies) if (vis(e, 300)) e.drawTeleTop(g);
     if (this.decoy) { const d = this.decoy; g.strokeStyle = '#7ff7e4'; g.lineWidth = 1.5; g.beginPath(); g.arc(d.x, d.y, 13, 0, TAU); g.stroke(); }
     this.drawLastHit(g);
+    Story.drawScene(cx, cy, k); // a last-cam hologram, if one is playing
     // vignette
     g.setTransform(1, 0, 0, 1, 0, 0);
     const vg = g.createRadialGradient(c.width / 2, c.height / 2, Math.min(c.width, c.height) * .35, c.width / 2, c.height / 2, Math.max(c.width, c.height) * .75);
@@ -579,12 +591,12 @@ Object.assign(G, {
     // pickups: every item floats above its shadow inside a pulsing halo in its own colour, brighter when you're in reach
     const near = this.nearInteract(), pk = near && near.type === 'pickup' ? near.k : null;
     for (const k of PICKUPS) {
-      if ((k.kind !== 'log' && S.taken[k.id]) || !Story.avail(k)) continue;
+      if (k.kind !== 'cam' && S.taken[k.id]) continue;
       const x = T2P(k.x), gy = T2P(k.y); if (!vis({ x, y: gy })) continue;
       const fl = Math.sin(t * 2.6 + k.x * .7), y = gy - 12 + fl * 3; // hovering 9–15px up
       this.itemGlow(g, x, gy, y, this.itemCol(k), k === pk || (k.kind === 'ammo' && Math.hypot(p.x - x, p.y - gy) < 60), fl);
-      if (k.kind === 'log') Story.drawWreck(g, k, x, y);
-      else if (k.kind === 'ammo') { g.fillStyle = '#4a525a'; g.fillRect(x - 10, y - 6, 20, 12); g.fillStyle = '#8ff7ff'; g.fillRect(x - 6, y - 2, 12, 4); }
+      if (k.kind === 'cam') Story.drawCam(g, k, x, y);
+      else if (k.kind === 'ammo' || k.kind === 'drum') { g.fillStyle = '#4a525a'; g.fillRect(x - 10, y - 6, 20, 12); g.fillStyle = '#8ff7ff'; g.fillRect(x - 6, y - 2, 12, 4); }
       else if (k.kind === 'weapon') { g.save(); g.translate(x - 16, y); g.rotate(-.5); Player.prototype.drawWeapon(g, WEAPONS[k.w]); g.restore(); }
       else if (k.kind === 'coil') { g.fillStyle = '#4a525a'; g.fillRect(x - 9, y - 7, 18, 14); g.fillStyle = '#c87533'; for (let j = -6; j <= 6; j += 3) g.fillRect(x + j - 1, y - 5, 2, 10); g.fillStyle = '#ffd9a0'; g.fillRect(x - 9, y - 1, 18, 2); }
       else if (k.kind === 'vigor') { g.fillStyle = '#e1d6c1'; g.fillRect(x - 4, y - 10, 8, 18); g.fillStyle = '#e0503f'; g.fillRect(x - 4, y - 5, 8, 9); g.fillStyle = '#ffb3a8'; g.fillRect(x - 1, y - 8, 2, 14); }
@@ -594,10 +606,10 @@ Object.assign(G, {
     // dropped experience
     if (S.drop) { const x = S.drop.x, y = S.drop.y + Math.sin(t * 3) * 3; const gr = g.createRadialGradient(x, y, 1, x, y, 26); gr.addColorStop(0, 'rgba(200,255,244,.9)'); gr.addColorStop(1, 'rgba(95,242,214,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, 26, 0, TAU); g.fill(); }
   },
-  // ── item highlight: colour per kind; read logs fade to a pale glow
+  // ── item highlight: colour per kind; watched last-cams fade to a pale glow
   itemCol(k) {
-    if (k.kind === 'log') return Story.read()[k.log] ? '170,220,225' : '255,210,122';
-    return { weapon: '95,242,214', injector: '95,242,214', vigor: '255,110,95', ammo: '143,247,255', coil: '230,140,70' }[k.kind] || '255,255,255';
+    if (k.kind === 'cam') return Story.seen()[k.scene] ? '170,220,225' : '255,210,122';
+    return { drum: '143,247,255', weapon: '95,242,214', injector: '95,242,214', vigor: '255,110,95', ammo: '143,247,255', coil: '230,140,70' }[k.kind] || '255,255,255';
   },
   // shadow on the ground (gy), halo and ring around the item floating at y; hot = in reach
   itemGlow(g, x, gy, y, col, hot, fl) {
@@ -633,8 +645,9 @@ Object.assign(G, {
     for (const d of World.decor) if (d.k === 'crystal' && Math.abs(d.x - cx) < 900 && Math.abs(d.y - cy) < 700) light(d.x, d.y, 60, .5);
     if (this.boss && !this.boss.dead && !this.boss.dormant) light(this.boss.x, this.boss.y, 200, .7);
     if (this.save.drop) light(this.save.drop.x, this.save.drop.y, 90, .8);
-    for (const it of PICKUPS) if ((it.kind === 'log' || !this.save.taken[it.id]) && Story.avail(it)) light(T2P(it.x), T2P(it.y) - 10, 70, .75);
+    for (const it of PICKUPS) if (it.kind === 'cam' || !this.save.taken[it.id]) light(T2P(it.x), T2P(it.y) - 10, 70, .75);
     light(T2P(RELAY.x), T2P(RELAY.y) - 10, 80, .7);
+    if (Story.vance) light(Story.vance.x, Story.vance.y, 110, .85);
     lg.globalCompositeOperation = 'source-over';
     g.setTransform(1, 0, 0, 1, 0, 0); g.drawImage(L, 0, 0);
   }
@@ -696,7 +709,7 @@ const HUD = {
       bar(bx, yy + 16, bw, 3, B.stg / B.d.poise, B.state === 'broken' ? '#7ff7e4' : '#e8d48a');
     }
     // interaction prompt
-    const it = !Gm.dying && Gm.nearInteract();
+    const it = !Gm.dying && !Story.scene && Gm.nearInteract();
     if (it) { g.textAlign = 'center'; g.font = F(600, 16); const s = `F   ${it.label}`, w = g.measureText(s).width + 28; g.fillStyle = 'rgba(20,14,12,.82)'; g.fillRect(W / 2 - w / 2, H - 150, w, 34); g.fillStyle = '#7ff7e4'; g.fillText(s, W / 2, H - 128); }
     // toasts
     g.textAlign = 'center'; g.font = F(500, 16);
@@ -709,6 +722,7 @@ const HUD = {
       g.fillStyle = '#c08a4e'; g.fillRect(W / 2 - 120, H * .34 + 14, 240, 2);
       g.font = F(500, 17); g.fillStyle = 'rgba(239,230,214,.8)'; g.fillText(b.sub, W / 2, H * .34 + 40); g.globalAlpha = 1;
     }
+    Story.drawHUD(g, W, H, F);
     // death
     if (Gm.dying) {
       const a = clamp(Gm.deathT / 1.2, 0, 1); g.fillStyle = `rgba(8,4,4,${a * .75})`; g.fillRect(0, 0, W, H);
@@ -799,11 +813,11 @@ const UI = {
       if (!any) continue; const x = (R.x0 + R.x1) / 2 * k, y = (R.y0 + R.y1) / 2 * k;
       g.lineWidth = 4; g.strokeStyle = 'rgba(20,14,12,.8)'; g.strokeText(R.name, x, y); g.fillStyle = 'rgba(243,231,210,.85)'; g.fillText(R.name, x, y);
     }
-    for (const k2 of PICKUPS) if (seen(k2.x, k2.y) && !S.taken[k2.id] && k2.kind !== 'log') dot(k2.x, k2.y, k2.kind === 'vigor' ? '#e0503f' : k2.kind === 'ammo' ? '#8ff7ff' : k2.kind === 'coil' ? '#c87533' : '#5ff2d6', 4);
+    for (const k2 of PICKUPS) if (seen(k2.x, k2.y) && !S.taken[k2.id] && k2.kind !== 'cam') dot(k2.x, k2.y, k2.kind === 'vigor' ? '#e0503f' : k2.kind === 'ammo' || k2.kind === 'drum' ? '#8ff7ff' : k2.kind === 'coil' ? '#c87533' : '#5ff2d6', 4);
     for (const st of STATIONS) if (seen(st.x, st.y)) dot(st.x, st.y, S.stations[st.id] ? '#5ff2d6' : '#8a847a', 6, S.stations[st.id] ? st.name : 'Station (not attuned)');
     for (const e of G.enemies) if ((e.d.mini || e.d.boss) && !e.dead && seen(Math.floor(e.home.x / TILE), Math.floor(e.home.y / TILE))) dot(e.home.x / TILE - .5, e.home.y / TILE - .5, '#d9483b', 7, e.d.name, '#ff8a7a');
     if (seen(RELAY.x, RELAY.y)) dot(RELAY.x, RELAY.y, '#f3e7d2', 5, RELAY.name, '#f3e7d2');
-    for (const k2 of PICKUPS) if (k2.kind === 'log' && Story.avail(k2) && seen(k2.x, k2.y) && !Story.read()[k2.log]) dot(k2.x, k2.y, '#ffd27a', 4);
+    for (const k2 of PICKUPS) if (k2.kind === 'cam' && seen(k2.x, k2.y) && !Story.seen()[k2.scene]) dot(k2.x, k2.y, '#ffd27a', 4);
     if (S.drop) dot(S.drop.x / TILE - .5, S.drop.y / TILE - .5, '#c8fff4', 6, `${S.drop.amt} XP`, '#7ff7e4');
     const p = G.player, px = p.x / TILE * k, py = p.y / TILE * k;
     g.save(); g.translate(px, py); g.rotate(p.face); g.fillStyle = '#fff'; g.strokeStyle = '#140e0d'; g.lineWidth = 2; g.beginPath(); g.moveTo(9, 0); g.lineTo(-6, -6); g.lineTo(-3, 0); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke(); g.restore();
@@ -812,20 +826,29 @@ const UI = {
   fillLeads() {
     const el = this.$('leads'); if (!el || !G.save) return;
     const open = Story.leads(), done = Story.done();
-    const R = Story.read(), logs = Object.keys(LOGS).filter(id => R[id]), n = Story.count();
+    const recs = Story.recordings();
     el.innerHTML = (open.length ? `<h3>Leads</h3>${open.map(([t, d]) => `<p class="muted"><b style="color:var(--ink)">${t}</b> — ${d}</p>`).join('')}` : '')
-      + (logs.length ? `<h3>Logs · ${n.read} of ${n.all}</h3><div class="row">${logs.map(id => `<button data-log="${id}">${LOGS[id].t.split(' — ')[0]}</button>`).join('')}</div>` : '');
-    el.querySelectorAll('[data-log]').forEach(b => b.onclick = () => this.reader(LOGS[b.dataset.log], () => this.open('pause')));
+      + (recs.length ? `<h3>Recordings</h3><div class="row">${recs.map((r, i) => `<button data-rec="${i}">${r.t}</button>`).join('')}</div>` : '');
+    el.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => this.reader(recs[+b.dataset.rec], () => this.open('pause')));
   },
   // A conversation: one line at a time; Space, Enter or the button continues
   dialog(n, lines, onDone) {
     let i = 0; const T = this.$('tkT'), B = this.$('tkB'), R = this.$('tkR'), N = this.$('tkN');
+    N.hidden = false; N.parentNode.querySelectorAll('button:not(#tkN)').forEach(b => b.remove()); // leftovers from a choice closed with Esc
     T.textContent = n.name; R.textContent = n.role;
-    const show = () => { B.textContent = lines[i].replace(/\n/g, '\n\n'); B.classList.toggle('static', lines[i].startsWith('[static]')); N.textContent = i < lines.length - 1 ? 'Continue' : 'Done'; N.focus(); };
+    const show = () => { B.textContent = lines[i].replace(/\n/g, '\n\n'); B.classList.toggle('static', lines[i].startsWith('[static]')); B.classList.toggle('human', /^[A-Z]+: |^\[/.test(lines[i])); N.textContent = i < lines.length - 1 ? 'Continue' : 'Done'; N.focus(); };
     N.onclick = () => { if (++i < lines.length) show(); else { this.close(); onDone && onDone(); } };
     this.open('talk'); show();
   },
-  // A recovered log. onClose runs after it is dismissed.
+  // A choice inside the conversation panel: opts [[id, label], ...]; pick(id) runs after one is clicked
+  choice(prompt, opts, pick) {
+    const B = this.$('tkB'), N = this.$('tkN'), row = N.parentNode;
+    B.textContent = prompt; B.classList.remove('static'); N.hidden = true;
+    const bs = opts.map(([id, label], i) => { const b = document.createElement('button'); b.textContent = label; if (i === 0) b.className = 'pri'; b.onclick = () => { bs.forEach(x => x.remove()); N.hidden = false; this.close(); pick(id); }; row.appendChild(b); return b; });
+    if (this.cur !== 'talk') this.open('talk');
+    bs[0].focus();
+  },
+  // A recording (a last-cam transcript or the tapped call). onClose runs after it is dismissed.
   reader(log, onClose) {
     this.$('rdT').textContent = log.t; this.$('rdS').textContent = log.src || ''; this.$('rdB').textContent = log.b.replace(/\n/g, '\n\n');
     this.$('rdB').classList.toggle('human', log.style === 'recorder');

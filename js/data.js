@@ -180,58 +180,119 @@ const SPAWNS = [
   ['alpha', 104, 36], ['stalker', 108, 18], ['stalker', 95, 31], ['swarmer', 96, 24], ['swarmer', 99, 31], ['spitter', 109, 26], ['swarmer', 93, 18], ['swarmer', 95, 21]
 ];
 
-// ── Story text. There are no other people on the plateau: the story comes from the wreckage they left.
-// Every log is a machine or a recorder playing back. style: how the wreck is drawn (pod, drone, recorder, terminal, blackbox, beacon).
-// Write lines with \n between paragraphs. Machine logs read best in CAPITALS; people's voices in normal case.
-const LOGS = {
-  crash: { t: 'Survey Pod 9 — flight recorder', src: 'Your pod', style: 'pod', b: 'HULL BREACH ON DESCENT. PILOT VITALS: STABLE.\nCONTRACT: HALVORSEN DEEPWORKS · FRONTIER SURVEY 9. MISSION: LOCATE THE MISSING DIG CREW. RECOVER SITE DATA.\nANOMALY: A RESONANCE SIGNATURE BENEATH THE PLATEAU IS INTERFERING WITH ALL CONTROL SYSTEMS. NEAREST STRUCTURE: RELAY OUTPOST KESTREL, NORTH-EAST.\n[ ▓▓ …can you hear it… ▓▓ ] — SIGNAL NOT RECOGNISED.' },
-  hauler: { t: 'Hauler drone HD-12 — cargo and fault log', src: 'Overturned hauler drone', style: 'drone', b: 'CARGO: 14 CRATES · "ARTIFACT, UNCLASSIFIED" · SITE ZERO → KESTREL PAD. HANDLE WITH —\nFAULT 0331: EXTERNAL COMMAND OVERRIDE. AUTHORITY: [UNKNOWN]. FREQUENCY: BELOW AUDIBLE.\nFAULT 0332: CARGO IS SINGING.\nNEW ROUTE ACCEPTED: RETURN CARGO TO SITE ZERO. RETURN CARGO TO SITE ZERO. RETURN CARGO TO —' },
-  hollow: { t: 'Helmet recorder — K. Ostrander, demolitions', src: 'A helmet beside the hammer', style: 'recorder', b: 'Ostrander, Deepworks demolitions, day four in this hole. The swarm sealed the hollow behind me, so this is my office now.\nThe dig crew didn’t die in a cave-in like the company says. They opened a door under the quarry, and every machine on the plateau turned around and looked at them.\nMy hammer’s against the wall. Shells, shields, Bulwark plate — swing it at anything that clanks.\nIf you’re Deepworks: Halvorsen knew. Tell him I said so.' },
-  outpost: { t: 'Kestrel garrison console — Bulwark command channel', src: 'Garrison console', style: 'terminal', b: '04:00 COMMAND CODE ISSUED: HOLD EAST GATE. ACKNOWLEDGED ×12.\n04:12 COMMAND CODE ISSUED: STAND DOWN. REJECTED ×12.\n04:12 NEW COMMAND AUTHORITY ASSERTED: ▓CONDUCTOR▓. ACCEPTED ×12.\nGARRISON NOTE (handwritten tape on the casing): Their shields face forward. Only forward. Go round, or go through with something heavy.' },
-  memo: { t: 'Courier drone — sealed memo', src: 'Crashed courier drone', style: 'drone', b: 'FROM: A. HALVORSEN, DIRECTOR, HALVORSEN DEEPWORKS. EYES ONLY.\nPhase Two is go. The structure under the quarry is not a deposit, gentlemen. It is a machine. It is older than our species, and it runs on the same resonance as every drone we own. Whoever wakes it holds the remote control to this entire world.\nWake it slowly. Keep Kestrel’s relay quiet. Under no circumstances inform Camp Thornwell.\nThey found the other half.' },
-  quarry: { t: 'Ore hauler black box — foreman’s cab', src: 'Crushed ore hauler', style: 'blackbox', b: 'Foreman Reyes, cab camera. The Excavator’s gone autonomous. No operator, no power draw I can find. Just digging. Toward it.\nIt charges anything that moves. When it hits rock it stalls and the core vents — two seconds, maybe three. Make them count.\nAnd don’t stand in front of it when the drills spin up. I told Petrov that. I told him twice.' },
-  scout: { t: 'Scout drone SD-4 — survey memory', src: 'Wrecked scout drone', style: 'drone', b: 'SURVEY ROUTE: BLAST DOOR → GORGE → THE VERDANT. RECORDING.\nCANOPY DENSITY: TOTAL. AMBIENT RESONANCE: 3× PLATEAU. THE TREES ARE IN TUNE WITH IT.\nCONTACT: LARGE BIPEDAL FORMS UNDER THE CANOPY. CAMP THORNWELL TAGS THEM “WARDENS”. THEY ARE NOT MOVING. THEY ARE ALL FACING THE PLATEAU.\nRETURNED DAMAGED (ROCKFALL). PAYLOAD INTACT: 1 PULSE AMMUNITION DRUM — FIELD ISSUE. RELEASING.', reward: 'drum' },
-  shaft: { t: 'Shaft lift beacon — safety broadcast', src: 'Lift beacon', style: 'beacon', b: '⚠ AUTOMATED SAFETY BROADCAST ⚠\nWHEN THE GROUND LIGHTS UP RED, GET OUT. ROLLING THROUGH THE DRILL DOES NOT WORK.\nSHOCKWAVE RINGS ALWAYS HAVE GAPS. FIND ONE.\nTHIS BROADCAST WAS RECORDED BY THE DIG CREW ON DAY ONE. THERE WAS NO DAY TWO.' },
-  excavator: { t: 'The Excavator — operating log', src: 'The Excavator’s black box', style: 'blackbox', after: 'bossDead', b: 'OPERATOR: [NONE]. OPERATOR: [NONE]. OPERATOR: [NONE].\nDIRECTIVE OVERRIDE ACCEPTED. SOURCE: BELOW.\nDIRECTIVE: DIG. DIRECTIVE: OPEN THE WAY. DIRECTIVE: LET IT BREATHE.\n[ ▓▓ THE CONDUCTOR WAKES IN TWO HALVES. ONE SLEEPS HERE. ONE SLEEPS IN THE GREEN. ▓▓ ]\nCORE EJECTED. CORE IS STILL LISTENING.' }
+// ── Story: THE BIG SCORE. You're a claim-jumper after the Excavator's core, a fortune under Halvorsen Deepworks' abandoned dig.
+// Vance, a rival salvager, got here first, shot you down on the way in, and talks at you over the radio. His crew doesn't make it.
+// RADIO: Vance's lines, keyed by the moment that triggers them (js/story.js). SCENES: last-cams, suit recorders that replay a
+// crew member's last moments as a hologram where it happened. RELAY_TEXT/CALL: Kestrel's relay taps Vance's channel.
+// ENDING: the confrontation in the Deep Bore and the final choice.
+const RADIO = {
+  open: ['Morning, claim-jumper. That was a warning shot. It just happened to hit you.', 'The core’s mine. Walk home.'],
+  flats: ['Still walking? Coast’s four hundred klicks that way. You’re going the wrong way, by the way.'],
+  mother: ['You killed the Mother? Pike was trying to do that for, oh… four seconds. Good kid. Terrible listener.'],
+  hammer: ['That’s a Deepworks breaker hammer. Weighs more than you do. Swing it at anything wearing armour.'],
+  kestrel: ['You found my camp. Don’t touch the coffee. Actually, drink the coffee. It’s terrible.'],
+  captain: ['How’d you get past the Captain? …Don’t tell me. I’ll hate it.'],
+  coils: ['Yeah, I pulled the coils. Can’t have you calling for a ride. Nothing personal.'],
+  quarry: ['Reyes says hi. …He’s busy. He says hi though.'],
+  alpha: ['You saw that one. …Don’t.'], // only if you watched Reyes's last-cam in the quarry
+  shaft: ['Going down. If I don’t come back up, the core’s yours. If I do, it’s mine. Fair?', '[static]'],
+  boss: ['Hey. Claim-jumper. I’m under the rocks on your left. Don’t look at me. Look at the giant drill.'],
+  boss2: ['It vents when it hits the wall! Hit the glowy bit!'],
+  boss3: ['Rocks! Why is it always rocks!'],
+  bossDeath: ['Get up. Please. I can’t reach the core from here.'],
+  taunts: ['That looked like it hurt.', 'Take your time. I’m not.', 'You know you can dodge, right?', 'Still alive? Huh. Persistent.']
 };
-// Relay K-7, Kestrel's automated maintenance terminal (the coil lead). Each entry is a list of screens.
+
+// Last-cams. Positions are in tiles. Each actor: k (human, or an enemy type), keys [[time, x, y], ...] (a path, held at the ends),
+// from/to (when it is on screen; at `to` it is gone), look [[time, actor or null], ...] (null: face where it walks), rise (grows in).
+// fx [[time, kind, actor, actor]]: shot, burst, slam, hit, static, door (door: [time, 'door', x, y, width]). lines [[time, speaker, text]].
+const SCENES = {
+  pike: {
+    name: 'Pike’s last-cam', src: 'Suit recorder · Vance’s crew', cam: [59, 57.5], dur: 12,
+    actors: {
+      pike: { k: 'human', keys: [[0, 54.5, 61], [3, 57, 58.4], [5.5, 58, 57.6]], to: 10.4, look: [[0, null], [5.5, 'mother']] },
+      s1: { k: 'swarmer', keys: [[0, 60, 56], [8.8, 60, 56], [10.2, 58.4, 57.4]], look: [[0, 'pike']] },
+      s2: { k: 'swarmer', keys: [[0, 61.5, 59], [8.9, 61.5, 59], [10.3, 58.6, 57.9]], look: [[0, 'pike']] },
+      s3: { k: 'swarmer', keys: [[0, 58.4, 55], [9, 58.4, 55], [10.3, 57.8, 57.2]], look: [[0, 'pike']] },
+      mother: { k: 'mother', keys: [[0, 63, 55.5]], from: 6.2, rise: true, look: [[0, 'pike']] },
+      b1: { k: 'swarmer', keys: [[8.8, 62.4, 55], [10.1, 58.2, 57.3]], from: 8.8, look: [[0, 'pike']] },
+      b2: { k: 'swarmer', keys: [[8.8, 62.2, 56.4], [10.2, 58.5, 58]], from: 8.8, look: [[0, 'pike']] },
+      b3: { k: 'swarmer', keys: [[8.8, 63.4, 56.6], [10.4, 58.9, 57.5]], from: 8.8, look: [[0, 'pike']] }
+    },
+    fx: [[8.5, 'shot', 'pike', 'mother'], [8.8, 'burst', 'mother'], [10.4, 'burst', 'pike'], [10.6, 'static']],
+    lines: [[0.3, 'PIKE', 'Boss, I’m in the nest. These things are tiny. Cute, even.'], [3.2, 'VANCE (radio)', 'Pike. Do not shoot the big one.'],
+      [5.6, 'PIKE', 'What big one?'], [7.2, 'PIKE', '…Oh. That big one.'], [9.3, 'PIKE', 'Boss? BOSS—']]
+  },
+  reyes1: {
+    name: 'Reyes’s last-cam · Kestrel', src: 'Suit recorder · Vance’s crew', cam: [75, 28.6], dur: 13.5,
+    actors: {
+      captain: { k: 'captain', keys: [[0, 77, 27]], look: [[0, 'reyes'], [8.1, 'vance']] },
+      reyes: { k: 'human', keys: [[0, 71, 29], [2.4, 73, 28.2], [4.1, 75.2, 27.4], [4.5, 73.2, 28.6], [9.6, 73.2, 28.6], [11.8, 68, 31]], look: [[0, 'captain'], [9.6, null]] },
+      vance: { k: 'human', keys: [[0, 70, 30.2], [4.8, 70.6, 30.2], [6.4, 74, 31], [7.8, 79, 28.6], [8.6, 79, 28.6], [10, 76, 31], [12.4, 69, 31.6]], look: [[0, 'captain'], [5, null], [7.8, 'captain'], [8.6, null]] }
+    },
+    fx: [[4.15, 'slam', 'captain'], [8, 'hit', 'captain']],
+    lines: [[0.3, 'REYES', 'It’s just standing there.'], [2, 'VANCE', 'So walk past it.'], [4.6, 'REYES', 'It’s got a shield, Vance!'],
+      [6.2, 'VANCE', 'Only on the front! Go round!'], [9.4, 'VANCE', 'Okay. We come back with something heavier.'], [11.4, 'REYES', 'We don’t have anything heavier.']]
+  },
+  reyes2: {
+    name: 'Reyes’s last-cam · the quarry', src: 'Suit recorder · Vance’s crew', cam: [102, 37.5], dur: 11,
+    actors: {
+      reyes: { k: 'human', keys: [[0, 99, 30.5], [5.4, 102.6, 38.4], [6.4, 103.4, 39.2]], to: 8.7, look: [[0, null], [6.4, 'alpha']] },
+      vance: { k: 'human', keys: [[0, 101, 31], [4.2, 104, 40], [5, 104.5, 42.4]], look: [[0, null], [5, 'reyes']] },
+      alpha: { k: 'alpha', keys: [[0, 97, 27.5], [5.6, 100.6, 35.4], [6.8, 101.4, 37.2], [7.9, 101.4, 37.2], [8.6, 102.8, 38.8]], look: [[0, 'reyes']] }
+    },
+    fx: [[6.2, 'door', 103, 41, 3], [8.6, 'slam', 'alpha'], [8.7, 'burst', 'reyes'], [9.2, 'static']],
+    lines: [[0.4, 'REYES', 'Door! Get the door!'], [4.4, 'REYES', 'Vance, wait—'], [5.6, 'VANCE', 'I’m sorry.']]
+  }
+};
+
+// Relay K-7, Kestrel's automated maintenance terminal. Vance pulled its coils; restore them and you tap his channel.
+const CALL = ['HALVORSEN: Mr. Vance. You’re late.\nVANCE: Your plateau ate one of my people. I’ll be as late as I like.',
+  'HALVORSEN: Bring the core to the lift. My people will meet you.\nVANCE: With my money.\nHALVORSEN: Of course.',
+  '[Vance hangs up. Halvorsen’s end of the line stays open.]\nHALVORSEN: When he delivers, clean up the salvager. Then send a team to the Verdant. That core is one of five.'];
 const RELAY_TEXT = {
-  first: ['RELAY K-7 · MAINTENANCE TERMINAL\nSTATUS: OFFLINE. CAUSE: RESONANCE SURGE, THE NIGHT OF THE DIG.\nCOIL BANK FAULT: 0 OF 3 SERVICEABLE.', 'SPARE COILS LOGGED AT: DUST FLATS SUPPLY CACHE · QUARRY TOOL SHED · SHAFT LIFT STATION.\nLAST UPLINK PARTNER: CAMP THORNWELL (THE VERDANT). STATUS: [NO CARRIER].'],
+  first: ['RELAY K-7 · COILS REMOVED BY HAND. 0 OF 3 SERVICEABLE.', 'SPARE COILS LOGGED AT: DUST FLATS SUPPLY CACHE · QUARRY TOOL SHED · SHAFT LIFT STATION.'],
   progress: n => [`RELAY K-7 · COIL BANK: ${n} OF 3 SERVICEABLE.\nINSERT REMAINING COILS TO RESTORE UPLINK.`],
-  restore: ['COIL BANK: 3 OF 3. UPLINK RESTORING…\nCARRIER FOUND: CAMP THORNWELL AUTOMATED BEACON. PLAYING LOOP.',
-    '[static] …Thornwell to any relay. Thornwell to any relay. The Wardens woke the night Deepworks opened the plateau. The canopy sings at the same pitch as the bore. Sap burns — don’t touch the bloom.\nThere’s a second machine down here. Bigger. If you can hear this, Halvorsen’s people are already on their way.\nGet here first. [loop]',
+  restore: ['COIL BANK: 3 OF 3. UPLINK RESTORING…\nOPEN CHANNEL FOUND: VANCE, PRIVATE. ONE RECORDED CALL. PLAYING.', ...CALL,
     'SURVEY MAP SYNC: COMPLETE.\nMEDICAL LOCKER UNSEALED: 1 INJECTOR DISPENSED.'],
-  idle: ['RELAY K-7 · UPLINK ACTIVE. THORNWELL BEACON LOOPING.'],
-  afterBoss: ['RELAY K-7 · PRIORITY ALERT\nRESONANCE SOURCE BENEATH THE BORE: SILENT.\nSECOND SOURCE DETECTED: THE VERDANT. AMPLITUDE RISING.']
+  idle: ['RELAY K-7 · UPLINK ACTIVE. VANCE’S CHANNEL: SILENT.']
 };
-// The ending screen: one line per outcome
+// Vance is pinned under the rocks at the Deep Bore's north-west edge (tiles)
+const VANCE_SPOT = { x: 121, y: 57 };
+// The ending: the confrontation after the Excavator falls, the choice, and the end screen
 const ENDING = {
-  open: 'The Excavator Core hums in your pack. It is still listening.',
-  relay: 'Kestrel’s relay carries Thornwell’s loop into the sky: a second machine, bigger, and Deepworks racing to reach it first.',
-  noRelay: 'Kestrel’s relay stays dark. Whatever waits in the Verdant, you’ll meet it with no warning.',
-  allLogs: 'Every voice left on the plateau has been heard. Halvorsen’s name is on half of them.',
-  close: 'Beyond the blast door the plateau drops into the green. Somewhere below, the other half of the Conductor turns over in its sleep. The Verdant waits.'
+  confront: ['[The Excavator crashes down. Its core rolls to your feet. Vance drags himself out of the rubble with his pistol up.]',
+    'VANCE: So. Here’s the thing.',
+    '[The core cracks. Inside is a sliver of etched metal: a map fragment, one of five. It points into the Verdant.]',
+    'VANCE: …He’s paying for all five. Of course he is.'],
+  choices: { deal: 'Fifty-fifty', leave: 'Leave him', call: 'Play him the call' },
+  reply: {
+    deal: ['VANCE: Partners. Don’t make it weird.'],
+    leave: ['VANCE: Hey. HEY. I shot you down one time—'],
+    call: ['[Halvorsen, from the relay recording] When he delivers, clean up the salvager.', 'VANCE: …Okay. New plan. We rob Halvorsen.']
+  },
+  open: 'The Excavator Core is in your pack. Inside it is one fifth of a map.',
+  deal: 'Vance limps after you to the blast door, already arguing about what fifty-fifty means.',
+  leave: 'You left Vance in the Bore. Behind you, his radio crackles: “I’ll find you, claim-jumper.”',
+  call: 'Vance played Halvorsen’s call twice. The second time he didn’t say anything at all. Four pieces to go, and then you rob Halvorsen.',
+  close: 'The Verdant waits. So does Halvorsen.'
 };
 
 const PICKUPS = [
-  { id: 'log_crash', kind: 'log', log: 'crash', x: 13, y: 70 },
-  { id: 'log_hauler', kind: 'log', log: 'hauler', x: 54, y: 67 },
   { id: 'ammo1', kind: 'ammo', n: 12, x: 47, y: 58 },
   { id: 'hammer', kind: 'weapon', w: 'hammer', x: 25, y: 42 },
-  { id: 'log_hollow', kind: 'log', log: 'hollow', x: 28, y: 45 },
   { id: 'daggers', kind: 'weapon', w: 'daggers', x: 74, y: 18 },
-  { id: 'log_outpost', kind: 'log', log: 'outpost', x: 60, y: 16 },
-  { id: 'log_memo', kind: 'log', log: 'memo', x: 66, y: 29 },
   { id: 'ammo2', kind: 'ammo', n: 16, x: 66, y: 32 },
   { id: 'inj1', kind: 'injector', x: 123, y: 14 },
   { id: 'inj2', kind: 'injector', x: 64, y: 69 },
   { id: 'vigor1', kind: 'vigor', x: 22, y: 40 },
   { id: 'vigor2', kind: 'vigor', x: 93, y: 15 },
-  { id: 'log_quarry', kind: 'log', log: 'quarry', x: 94, y: 21 },
   { id: 'ammo3', kind: 'ammo', n: 16, x: 106, y: 48 },
-  { id: 'log_shaft', kind: 'log', log: 'shaft', x: 110, y: 57 },
-  { id: 'log_scout', kind: 'log', log: 'scout', x: 122, y: 12 },
-  { id: 'log_excavator', kind: 'log', log: 'excavator', x: 130, y: 67 },
+  { id: 'drum', kind: 'drum', x: 122, y: 12 }, // +8 pulse rounds you can carry
+  // last-cams (SCENES): suit recorders from Vance's crew, found before the guardian they show; they can be replayed
+  { id: 'cam_pike', kind: 'cam', scene: 'pike', x: 53, y: 66 },
+  { id: 'cam_reyes1', kind: 'cam', scene: 'reyes1', x: 67, y: 31 },
+  { id: 'cam_reyes2', kind: 'cam', scene: 'reyes2', x: 96, y: 27 },
   // relay coils for Kestrel's relay terminal (js/story.js): one per area along the way
   { id: 'coil1', kind: 'coil', x: 60, y: 70 },
   { id: 'coil2', kind: 'coil', x: 109, y: 25 },

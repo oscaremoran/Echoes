@@ -262,7 +262,7 @@ class Enemy {
       G.save.minis[this.type] = true; G.persist();
       for (const m of G.enemies) if (m.mother === this && !m.dead) m.die();
       G.save.sp = (G.save.sp || 0) + 1; G.persist();
-      G.banner = { t: 0, title: this.d.name + ' defeated', sub: 'Skill point earned' }; G.shake(12); G.ring(this.x, this.y, 120, '#ffd27a');
+      G.banner = { t: 0, title: this.d.name + ' defeated', sub: 'Skill point earned' }; G.shake(12); G.ring(this.x, this.y, 120, '#ffd27a'); Story.onMini(this.type);
       G.perkPending = 1.4;
     }
     G.burst(this.x, this.y, 22, this.d.ichor, 260, 3, .8); Sfx.play('kill');
@@ -341,7 +341,7 @@ class Enemy {
   }
   draw(g) {
     const a = this.dead ? Math.max(0, 1 - this.deadT / 1.2) : 1; if (a <= 0) return;
-    g.save(); g.globalAlpha = a; g.translate(this.x, this.y);
+    g.save(); g.globalAlpha *= a; g.translate(this.x, this.y);
     g.fillStyle = 'rgba(0,0,0,.33)'; g.beginPath(); g.ellipse(0, this.r * .5, this.r * 1.15, this.r * .55, 0, 0, TAU); g.fill();
     if (this.p2) { const gr = g.createRadialGradient(0, 0, this.r * .5, 0, 0, this.r * 2); gr.addColorStop(0, `rgba(255,140,50,${.25 + .1 * Math.sin(G.time * 8)})`); gr.addColorStop(1, 'rgba(255,140,50,0)'); g.fillStyle = gr; g.beginPath(); g.arc(0, 0, this.r * 2, 0, TAU); g.fill(); }
     if (this.hop) { g.translate(0, -this.hop * 40); g.scale(1 + this.hop * .25, 1 + this.hop * .25); }
@@ -541,14 +541,14 @@ class Excavator extends Enemy {
       this.phase = 3; this.state = 'transition'; this.t = 0; this.atk = null; this.stg = 0; this.rockT = 2;
       G.burst(this.x, this.y, 50, '#ff6b3a', 420, 4, 1.1); G.shake(16); Sfx.play('roar');
       G.waves.push({ x: this.x, y: this.y, r: this.r, max: 260, speed: 600, thick: 30, dmg: 0, hit: false, col: '#ff6b3a' });
-      G.banner = { t: 0, title: 'The Bore collapses', sub: 'Watch the ceiling — and its charges' };
+      G.banner = { t: 0, title: 'The Bore collapses', sub: 'Watch the ceiling — and its charges' }; Story.onBoss(3);
       return true;
     }
     if (this.phase === 1 && this.hp <= this.maxHp * .5) {
       this.phase = 2; this.state = 'transition'; this.t = 0; this.atk = null; this.stg = 0;
       G.burst(this.x, this.y, 40, '#9a5530', 380, 4, 1); G.shake(14); Sfx.play('roar');
       G.waves.push({ x: this.x, y: this.y, r: this.r, max: 260, speed: 600, thick: 30, dmg: 0, hit: false, col: '#ffd27a' });
-      G.banner = { t: 0, title: 'Its armour shatters', sub: 'The core is exposed — strike from behind' };
+      G.banner = { t: 0, title: 'Its armour shatters', sub: 'The core is exposed — strike from behind' }; Story.onBoss(2);
       return true;
     }
     return false;
