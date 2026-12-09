@@ -243,7 +243,6 @@ class Enemy {
   breakPoise() {
     this.state = 'broken'; this.t = 0; this.stg = this.d.poise; this.atk = null;
     G.ring(this.x, this.y, this.r + 30, '#7ff7e4'); Sfx.play('break');
-    G.toastOnce('finisher', 'Poise broken — press F next to it for a finisher');
   }
   interrupt(dur) { this.state = 'stagger'; this.t = 0; this.stagDur = dur; this.atk = null; }
   takeFinisher(dmg) {

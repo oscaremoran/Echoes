@@ -4,7 +4,7 @@ const SAVE_KEY = 'echoes-frontier-v1';
 const T2P = (t) => (t + .5) * TILE;
 function freshSave() {
   return { xp: 0, level: 1, lv: { vit: 0, end: 0, str: 0 }, owned: ['monoblade'], slots: ['monoblade', null], active: 0, maxInj: PLAYER.injectors, inj: PLAYER.injectors, ammo: 16,
-    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, sp: 0, vigor: 0, seen: '', q: {}, ammoBonus: 0, stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
+    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, hud: {}, sp: 0, vigor: 0, seen: '', q: {}, ammoBonus: 0, stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
 }
 const regionAt = (tx, ty) => REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1) || null;
 // Resonance Stations are safe ground: nothing spawns near them and enemies won't follow you onto them
@@ -43,6 +43,7 @@ Object.assign(G, {
         const f = freshSave(), o = Object.assign(f, s, { cleared: s.cleared || {}, minis: s.minis || {}, perks: s.perks || {}, q: s.q || {} });
         let refund = 0; for (const k in o.perks) if (!PERKS.some(p => p.id === k)) { delete o.perks[k]; refund++; } // retired skills give their point back
         // saves from before the skill tree: one point per guardian and the Excavator, minus skills already taken
+        if (!s.hud) o.hud = { res: true, pistol: true, inj: true, weapon: true }; // saves from before the HUD built up: show it all
         if (s.read && s.read.scout) o.taken.drum = true; // the old scout-drone log already gave its ammunition drum
         if (s.sp === undefined) o.sp = Math.max(0, Object.keys(o.minis).length + (o.bossDead ? 1 : 0) - Object.keys(o.perks).length);
         else o.sp += refund;
@@ -75,7 +76,7 @@ Object.assign(G, {
     this.player = new Player(T2P(st.x), T2P(st.y) + 40);
     this.cam.x = this.player.x; this.cam.y = this.player.y; this.hpTrail = this.player.hp;
     this.bossSealed = false; this.bossActive = false; this.dying = false; this.ended = false; this.region = null;
-    this.parts = []; this.nums = []; this.rings = []; this.decals = []; this.ghosts = []; this.toasts = [];
+    this.parts = []; this.nums = []; this.rings = []; this.decals = []; this.ghosts = []; this.toasts = []; this.tipQ = []; this.hudTip = null;
     this.respawnEnemies(); this.running = true; Story.reset(); this.fadeIn = 0;
     if (!save) Intro.start();
     this.persist();
@@ -119,6 +120,18 @@ Object.assign(G, {
   addXp(n) { this.save.xp += n; },
   // an enemy is hunting you: while this holds you can't use things, and nothing story-related starts
   engaged() { const p = this.player; return this.bossActive || this.enemies.some(e => !e.dead && !e.dormant && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 900); },
+  // ── the HUD builds up: each part appears (with a tip) the first time it matters. Saved in save.hud.
+  TIP_T: 6,
+  hudReveal(key, text) { const S = this.save; (S.hud || (S.hud = {}))[key] = true; this.tipQ = (this.tipQ || []).concat([{ key, text, t: 0 }]); this.persist(); },
+  checkReveals(rdt) {
+    const S = this.save, p = this.player, H = S.hud || (S.hud = {});
+    if (!H.res && p.res > 0) this.hudReveal('res', `Resonance fills as you land hits · F spends it on ${p.weapon.ability.name}`);
+    if (!H.pistol && this.stats.kills > 0) this.hudReveal('pistol', 'E fires your Pulse Pistol · a shot interrupts an attack as it winds up');
+    if (!H.inj && p.hp < p.maxHp) this.hudReveal('inj', 'Hold F to use an injector and heal');
+    if (!H.weapon && S.slots[1]) this.hudReveal('weapon', 'Your second weapon · X swaps between them');
+    if (!this.hudTip && this.tipQ && this.tipQ.length) this.hudTip = this.tipQ.shift();
+    if (this.hudTip && (this.hudTip.t += rdt) > this.TIP_T) this.hudTip = null;
+  },
   perk(id) { return !!(this.save && this.save.perks[id]); },
   ammoMax() { return PISTOL.max + (this.save.ammoBonus || 0); },
   // Afterimage: a dodge leaves an echo of you; some nearby enemies go for it instead
@@ -366,7 +379,7 @@ Object.assign(G, {
         if (ec.t <= 0 && !ec.done) { ec.done = true; if (!ec.e.dead) { ec.e.takeHit(ec.hit); this.num(ec.e.x, ec.e.y - ec.e.r - 40, 'Echo', '#7ff7e4'); this.ring(ec.e.x, ec.e.y, ec.e.r + 14, '#7ff7e4'); Sfx.play('core'); } }
       }
       this.echoes = this.echoes.filter(ec => ec.t > -.2);
-      this.triggers(); Story.update(dt);
+      this.triggers(); Story.update(dt); this.checkReveals(dt);
       if ((this.revealT -= dt) <= 0) { this.revealT = .2; this.reveal(p.x, p.y); }
     }
     for (const q of this.parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= Math.exp(-4 * dt); q.vy *= Math.exp(-4 * dt); q.life -= dt; }
@@ -718,27 +731,36 @@ const HUD = {
     const BX = 112, BH = 12, hw = p.maxHp * 2.4, sw = p.maxSt * 2.4, rw = 240, label = (t, y) => { g.font = F(700, 13); g.textAlign = 'left'; g.fillStyle = 'rgba(239,230,214,.85)'; g.fillText(t, 24, y + 11); };
     label('HP', 22); bar(BX, 22, hw, BH, p.hp / p.maxHp, '#d9483b', [Gm.hpTrail / p.maxHp, '#f3e2c8']);
     label('Stamina', 44); bar(BX, 44, sw, BH, p.st / p.maxSt, p.exhaust > 0 ? '#7d6a4a' : '#e8d48a');
-    const ab = p.weapon.ability, abc = p.abCost(); label('Resonance', 66); bar(BX, 66, rw, BH, p.res / 100, '#5ff2d6');
-    g.fillStyle = '#fff'; g.fillRect(BX + rw * abc / 100 - .75, 63, 1.5, BH + 6); // the special's cost
-    g.font = F(600, 13); g.textAlign = 'left'; g.fillStyle = p.res >= abc ? '#7ff7e4' : 'rgba(239,230,214,.6)';
-    g.fillText(`F  ${ab.name}`, BX + rw + 14, 77);
+    const ab = p.weapon.ability, abc = p.abCost();
+    if ((S.hud || {}).res) {
+      label('Resonance', 66); bar(BX, 66, rw, BH, p.res / 100, '#5ff2d6');
+      g.fillStyle = '#fff'; g.fillRect(BX + rw * abc / 100 - .75, 63, 1.5, BH + 6); // the special's cost
+      g.font = F(600, 13); g.textAlign = 'left'; g.fillStyle = p.res >= abc ? '#7ff7e4' : 'rgba(239,230,214,.6)';
+      g.fillText(`F  ${ab.name}`, BX + rw + 14, 77);
+    }
     Story.leads().slice(0, 2).forEach(([t, d], i) => { g.textAlign = 'left'; g.font = F(700, 13); g.fillStyle = '#ffd27a'; g.fillText(t, 24, 124 + i * 34); g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.75)'; g.fillText(d, 24, 140 + i * 34); });
     if (p.frenzyT > 0) { g.fillStyle = '#ff9a3c'; g.font = F(700, 13); g.fillText(`Frenzy ${p.frenzyT.toFixed(1)}s`, 24, 102); }
-    // injectors and firearm, bottom left
-    const by = H - 28;
-    for (let i = 0; i < S.maxInj; i++) { const x = 26 + i * 16; g.fillStyle = 'rgba(12,8,7,.7)'; g.fillRect(x - 2, by - 26, 12, 28); g.fillStyle = i < S.inj ? '#5ff2d6' : '#3a3330'; g.fillRect(x, by - 24, 8, 24); }
-    g.font = F(600, 12); g.fillStyle = 'rgba(239,230,214,.7)'; g.fillText('Hold F', 26 + S.maxInj * 16 + 4, by - 6);
-    const wx = 26 + S.maxInj * 16 + 64;
-    g.font = F(700, 20); g.fillStyle = '#efe6d6'; g.fillText(p.weapon.name, wx, by - 8);
-    const other = S.slots[1 - S.active]; g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.6)';
-    g.fillText(other ? `X  ${WEAPONS[other].name}` : 'No second weapon', wx, by + 8);
-    const gx = wx + Math.max(170, g.measureText(p.weapon.name).width + 30);
-    g.font = F(700, 20); g.fillStyle = S.ammo ? '#8ff7ff' : '#ff6b5a'; g.fillText(`${S.ammo} / ${G.ammoMax()}`, gx, by - 8);
-    g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.6)'; g.fillText('E  Pulse Pistol', gx, by + 8);
-    // experience, top right
-    g.textAlign = 'right'; g.font = F(700, 22); g.fillStyle = '#efe6d6'; g.fillText(S.xp.toLocaleString(), W - 24, 38);
-    g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.6)'; g.fillText(`Experience · Level ${S.level}`, W - 24, 56);
-    if (S.drop) { g.fillStyle = '#7ff7e4'; g.fillText(`${S.drop.amt} waiting where you fell`, W - 24, 74); }
+    // injectors, weapons and pistol, bottom left: each appears the first time it matters (G.checkReveals)
+    const by = H - 28, HS = S.hud || {}, R = Gm.hudRect = {}; let cx = 26;
+    if (HS.inj) {
+      for (let i = 0; i < S.maxInj; i++) { const x = cx + i * 16; g.fillStyle = 'rgba(12,8,7,.7)'; g.fillRect(x - 2, by - 26, 12, 28); g.fillStyle = i < S.inj ? '#5ff2d6' : '#3a3330'; g.fillRect(x, by - 24, 8, 24); }
+      g.textAlign = 'left'; g.font = F(600, 12); g.fillStyle = 'rgba(239,230,214,.7)'; g.fillText('Hold F', cx + S.maxInj * 16 + 4, by - 6);
+      R.inj = [cx - 8, by - 34, S.maxInj * 16 + 56, 46]; cx += S.maxInj * 16 + 64;
+    }
+    if (HS.weapon) {
+      g.textAlign = 'left'; g.font = F(700, 20); g.fillStyle = '#efe6d6'; g.fillText(p.weapon.name, cx, by - 8);
+      const other = S.slots[1 - S.active], ww = Math.max(150, g.measureText(p.weapon.name).width + 30); g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.6)';
+      g.fillText(other ? `X  ${WEAPONS[other].name}` : 'No second weapon', cx, by + 8);
+      R.weapon = [cx - 10, by - 34, ww, 50]; cx += ww + 20;
+    }
+    if (HS.pistol) {
+      g.textAlign = 'left'; g.font = F(700, 20); g.fillStyle = S.ammo ? '#8ff7ff' : '#ff6b5a'; g.fillText(`${S.ammo} / ${G.ammoMax()}`, cx, by - 8);
+      g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.6)'; g.fillText('E  Pulse Pistol', cx, by + 8);
+      R.pistol = [cx - 10, by - 34, 130, 50];
+    }
+    if (HS.res) R.res = [16, 58, BX + 240 + 150, 28];
+    g.textAlign = 'right'; g.font = F(500, 13);
+    if (S.drop) { g.fillStyle = '#7ff7e4'; g.fillText(`${S.drop.amt} experience waiting where you fell`, W - 24, 38); }
     const rg = Gm.region && Gm.region.name, nl = Gm.gateLeft && rg ? Gm.gateLeft[rg] : null;
     if (nl) { g.textAlign = 'center'; g.font = F(600, 15); g.fillStyle = '#ffb26b'; g.fillText(`Clear the area to open the way on · ${nl} ${nl === 1 ? 'enemy' : 'enemies'} left`, W / 2, 30); }
     g.fillStyle = 'rgba(239,230,214,.45)'; g.fillText('M  map · Esc  controls', W - 24, H - 20);
@@ -778,6 +800,14 @@ const HUD = {
       g.font = F(700, 40); g.fillStyle = '#f3e7d2'; g.fillText(b.title, W / 2, H * .17);
       g.fillStyle = '#c08a4e'; g.fillRect(W / 2 - 120, H * .17 + 14, 240, 2);
       g.font = F(500, 17); g.fillStyle = 'rgba(239,230,214,.8)'; g.fillText(b.sub, W / 2, H * .17 + 40); g.globalAlpha = 1;
+    }
+    // a newly revealed part of the HUD: a pulsing white outline and one line saying what it is
+    const tip = Gm.hudTip, tr = tip && Gm.hudRect && Gm.hudRect[tip.key];
+    if (tr && !Gm.dying) {
+      const a = clamp(Math.min(tip.t * 3, (Gm.TIP_T - tip.t) * 2), 0, 1), pulse = .6 + .4 * Math.sin(Gm.time * 6);
+      g.save(); g.globalAlpha = a; g.strokeStyle = `rgba(255,255,255,${pulse})`; g.lineWidth = 2.5; g.strokeRect(tr[0], tr[1], tr[2], tr[3]);
+      g.font = F(600, 15); g.textAlign = 'left'; const tw = g.measureText(tip.text).width + 24, below = tr[1] < H / 2, ty = below ? tr[1] + tr[3] + 10 : tr[1] - 44;
+      g.fillStyle = 'rgba(255,255,255,.95)'; g.fillRect(tr[0], ty, tw, 32); g.fillStyle = '#1c1412'; g.fillText(tip.text, tr[0] + 12, ty + 21); g.restore();
     }
     Story.drawHUD(g, W, H, F);
     // death

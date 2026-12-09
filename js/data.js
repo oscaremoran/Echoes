@@ -289,8 +289,7 @@ const SIGNS = [
   { x: 11, y: 77, t: 'WASD move · Space dodge' },
   { x: 27, y: 70, t: 'Click to attack' },
   { x: 32, y: 68, t: 'Red ground shows where attacks land — dodge out of it, not through it' },
-  { x: 68, y: 62, t: 'SERVICE TUNNEL → DEEP BORE' },
-  { x: 40, y: 64, t: 'Break poise, then click or F to finish · click right after a dodge to counter · F weapon special · E fire' }
+  { x: 68, y: 62, t: 'SERVICE TUNNEL → DEEP BORE' }
 ];
 
 const REGIONS = [
