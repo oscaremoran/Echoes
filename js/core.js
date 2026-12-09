@@ -48,11 +48,11 @@ const Input = {
       if (h) { if (!h.fired) this.buf[this.COMBO[a][0]] = now(); delete this.held[a]; }
     });
     cv.addEventListener('mousedown', e => {
-      const a = e.button === 0 ? 'light' : e.button === 2 ? 'heavy' : e.button === 1 ? 'lock' : null;
+      const a = e.button === 0 ? 'light' : e.button === 1 ? 'lock' : null;
       this.mouse.x = e.offsetX; this.mouse.y = e.offsetY; this.mouse.last = now();
       if (a && !G.uiOpen) { e.preventDefault(); this.press(a); }
     });
-    addEventListener('mouseup', e => { const a = e.button === 0 ? 'light' : e.button === 2 ? 'heavy' : null; if (a) this.down[a] = false; });
+    addEventListener('mouseup', e => { const a = e.button === 0 ? 'light' : null; if (a) this.down[a] = false; });
     cv.addEventListener('contextmenu', e => e.preventDefault());
     cv.addEventListener('mousemove', e => { this.mouse.x = e.offsetX; this.mouse.y = e.offsetY; this.mouse.last = now(); });
     addEventListener('blur', () => { this.down = {}; this.held = {}; });
@@ -75,8 +75,11 @@ const Sfx = {
   ctx: null, out: null,
   init() {
     if (this.ctx) return;
-    try { const C = window.AudioContext || window.webkitAudioContext; this.ctx = new C(); this.out = this.ctx.createGain(); this.out.gain.value = .45; this.out.connect(this.ctx.destination); } catch (e) { this.ctx = null; }
+    try { const C = window.AudioContext || window.webkitAudioContext; this.ctx = new C(); this.out = this.ctx.createGain(); this.out.gain.value = .45 * this.level(); this.out.connect(this.ctx.destination); } catch (e) { this.ctx = null; }
   },
+  // effects follow the one volume slider (saved with the music's): 0.6, the default, is full effects volume
+  level() { let v = .6; try { const s = parseFloat(localStorage.getItem('echoes-music-vol')); if (!isNaN(s)) v = s; } catch (e) { } return Math.min(1.5, v / .6); },
+  setVolume(v) { if (this.out) this.out.gain.setTargetAtTime(.45 * Math.min(1.5, v / .6), this.ctx.currentTime, .05); },
   tone(f, d, type = 'square', v = .1, f2 = 0, delay = 0) {
     const c = this.ctx; if (!c) return;
     const t = c.currentTime + delay, o = c.createOscillator(), g = c.createGain();

@@ -21,7 +21,6 @@ const WEAPONS = {
       { w: .08, a: .10, r: .28, dmg: 11, stg: 8, st: 10, reach: 74, width: 24, lunge: 130, cancel: .10 },
       { w: .07, a: .10, r: .30, dmg: 11, stg: 8, st: 10, reach: 74, width: 24, lunge: 130, cancel: .10 },
       { w: .13, a: .12, r: .44, dmg: 18, stg: 14, st: 12, reach: 82, width: 24, lunge: 200, cancel: .24 }],
-    heavy: { w: .42, a: .12, r: .50, dmg: 44, stg: 34, st: 22, reach: 88, width: 24, lunge: 170, cancel: .30, charge: .7 },
     dstrike: { w: .04, a: .12, r: .3, dmg: 18, stg: 14, st: 6, reach: 84, width: 28, lunge: 420, cancel: .15 },
     ability: { name: 'Piercing Lunge', cost: 40, w: .2, a: .16, r: .45, dmg: 32, stg: 26, st: 0, reach: 150, width: 30, lunge: 560, cancel: .3, pierce: true }
   },
@@ -33,7 +32,6 @@ const WEAPONS = {
       { w: .03, a: .05, r: .09, dmg: 7, stg: 6, st: 7, reach: 60, width: 20, lunge: 110, cancel: 0 },
       { w: .03, a: .05, r: .09, dmg: 7, stg: 6, st: 7, reach: 60, width: 20, lunge: 110, cancel: 0 },
       { w: .05, a: .06, r: .16, dmg: 12, stg: 10, st: 8, reach: 64, width: 20, lunge: 160, cancel: 0 }],
-    heavy: { w: .16, a: .14, r: .20, dmg: 34, stg: 20, st: 20, reach: 66, width: 20, lunge: 520, cancel: .08, charge: .4 },
     dstrike: { w: .02, a: .1, r: .2, dmg: 14, stg: 10, st: 5, reach: 70, width: 24, lunge: 460, cancel: 0 },
     ability: { name: 'Rift Step', cost: 35, w: .05, a: .1, r: .3, dmg: 34, stg: 20, st: 0, reach: 76, width: 20, lunge: 0, cancel: .1, rift: true }
   },
@@ -43,7 +41,6 @@ const WEAPONS = {
     light: [
       { w: .38, a: .12, r: .65, dmg: 18, stg: 22, st: 18, reach: 86, width: 36, lunge: 70, cancel: .5 },
       { w: .44, a: .14, r: .75, dmg: 22, stg: 24, st: 20, reach: 88, width: 36, lunge: 80, cancel: .55 }],
-    heavy: { w: .80, a: .14, r: .90, dmg: 52, stg: 60, st: 25, aoe: true, radius: 92, offset: 46, lunge: 0, cancel: .6, charge: .8, quake: true },
     dstrike: { w: .12, a: .14, r: .5, dmg: 30, stg: 30, st: 10, reach: 94, width: 40, lunge: 300, cancel: .35 },
     ability: { name: 'Seismic Pulse', cost: 45, w: .6, a: .12, r: .6, dmg: 34, stg: 55, st: 0, aoe: true, radius: 160, offset: 0, lunge: 0, cancel: .4, quake: true }
   }
@@ -182,8 +179,8 @@ const SPAWNS = [
 
 // ── Story: THE BIG SCORE. You're a claim-jumper after the Excavator's core, a fortune under Halvorsen Deepworks' abandoned dig.
 // Vance, a rival salvager, got here first, shot you down on the way in, and talks at you over the radio. His crew doesn't make it.
-// RADIO: Vance's lines, keyed by the moment that triggers them (js/story.js). SCENES: last-cams, suit recorders that replay a
-// crew member's last moments as a hologram where it happened. RELAY_TEXT/CALL: Kestrel's relay taps Vance's channel.
+// RADIO: Vance's lines, keyed by the moment that triggers them (js/story.js). SCENES: last-cams, replays of a crew member's last
+// moments, shown as a hologram when you walk into the place it happened. TUNNEL: Vance blows the shortcut to the Deep Bore.
 // ENDING: the confrontation in the Deep Bore and the final choice.
 const RADIO = {
   open: ['Morning, claim-jumper. That was a warning shot. It just happened to hit you.', 'The core’s mine. Walk home.'],
@@ -204,11 +201,12 @@ const RADIO = {
 };
 
 // Last-cams. Positions are in tiles. Each actor: k (human, or an enemy type), keys [[time, x, y], ...] (a path, held at the ends),
+// at [x, y, radius]: walking within radius tiles of it starts the replay (once, when nothing is hunting you).
 // from/to (when it is on screen; at `to` it is gone), look [[time, actor or null], ...] (null: face where it walks), rise (grows in).
 // fx [[time, kind, actor, actor]]: shot, burst, slam, hit, static, door (door: [time, 'door', x, y, width]). lines [[time, speaker, text]].
 const SCENES = {
   pike: {
-    name: 'Pike’s last-cam', src: 'Suit recorder · Vance’s crew', cam: [59, 57.5], dur: 12,
+    name: 'Pike’s last-cam', src: 'Suit recorder · Vance’s crew', at: [53, 66, 4], cam: [59, 57.5], dur: 12,
     actors: {
       pike: { k: 'human', keys: [[0, 54.5, 61], [3, 57, 58.4], [5.5, 58, 57.6]], to: 10.4, look: [[0, null], [5.5, 'mother']] },
       s1: { k: 'swarmer', keys: [[0, 60, 56], [8.8, 60, 56], [10.2, 58.4, 57.4]], look: [[0, 'pike']] },
@@ -224,7 +222,7 @@ const SCENES = {
       [5.6, 'PIKE', 'What big one?'], [7.2, 'PIKE', '…Oh. That big one.'], [9.3, 'PIKE', 'Boss? BOSS—']]
   },
   reyes1: {
-    name: 'Reyes’s last-cam · Kestrel', src: 'Suit recorder · Vance’s crew', cam: [75, 28.6], dur: 13.5,
+    name: 'Reyes’s last-cam · Kestrel', src: 'Suit recorder · Vance’s crew', at: [67, 31, 4], cam: [75, 28.6], dur: 13.5,
     actors: {
       captain: { k: 'captain', keys: [[0, 77, 27]], look: [[0, 'reyes'], [8.1, 'vance']] },
       reyes: { k: 'human', keys: [[0, 71, 29], [2.4, 73, 28.2], [4.1, 75.2, 27.4], [4.5, 73.2, 28.6], [9.6, 73.2, 28.6], [11.8, 68, 31]], look: [[0, 'captain'], [9.6, null]] },
@@ -235,7 +233,7 @@ const SCENES = {
       [6.2, 'VANCE', 'Only on the front! Go round!'], [9.4, 'VANCE', 'Okay. We come back with something heavier.'], [11.4, 'REYES', 'We don’t have anything heavier.']]
   },
   reyes2: {
-    name: 'Reyes’s last-cam · the quarry', src: 'Suit recorder · Vance’s crew', cam: [102, 37.5], dur: 11,
+    name: 'Reyes’s last-cam · the quarry', src: 'Suit recorder · Vance’s crew', at: [96, 27, 4], cam: [102, 37.5], dur: 11,
     actors: {
       reyes: { k: 'human', keys: [[0, 99, 30.5], [5.4, 102.6, 38.4], [6.4, 103.4, 39.2]], to: 8.7, look: [[0, null], [6.4, 'alpha']] },
       vance: { k: 'human', keys: [[0, 101, 31], [4.2, 104, 40], [5, 104.5, 42.4]], look: [[0, null], [5, 'reyes']] },
@@ -246,17 +244,15 @@ const SCENES = {
   }
 };
 
-// Relay K-7, Kestrel's automated maintenance terminal. Vance pulled its coils; restore them and you tap his channel.
-const CALL = ['HALVORSEN: Mr. Vance. You’re late.\nVANCE: Your plateau ate one of my people. I’ll be as late as I like.',
-  'HALVORSEN: Bring the core to the lift. My people will meet you.\nVANCE: With my money.\nHALVORSEN: Of course.',
-  '[Vance hangs up. Halvorsen’s end of the line stays open.]\nHALVORSEN: When he delivers, clean up the salvager. Then send a team to the Verdant. That core is one of five.'];
+// Relay K-7, Kestrel's automated maintenance terminal. Vance pulled its coils; bring them back for the survey map and an injector.
 const RELAY_TEXT = {
   first: ['RELAY K-7 · COILS REMOVED BY HAND. 0 OF 3 SERVICEABLE.', 'SPARE COILS LOGGED AT: DUST FLATS SUPPLY CACHE · QUARRY TOOL SHED · SHAFT LIFT STATION.'],
   progress: n => [`RELAY K-7 · COIL BANK: ${n} OF 3 SERVICEABLE.\nINSERT REMAINING COILS TO RESTORE UPLINK.`],
-  restore: ['COIL BANK: 3 OF 3. UPLINK RESTORING…\nOPEN CHANNEL FOUND: VANCE, PRIVATE. ONE RECORDED CALL. PLAYING.', ...CALL,
-    'SURVEY MAP SYNC: COMPLETE.\nMEDICAL LOCKER UNSEALED: 1 INJECTOR DISPENSED.'],
-  idle: ['RELAY K-7 · UPLINK ACTIVE. VANCE’S CHANNEL: SILENT.']
+  restore: ['COIL BANK: 3 OF 3. UPLINK RESTORED.\nSURVEY MAP SYNC: COMPLETE.\nMEDICAL LOCKER UNSEALED: 1 INJECTOR DISPENSED.'],
+  idle: ['RELAY K-7 · UPLINK ACTIVE.']
 };
+// The service tunnel: Vance waits past the bomb, blows it, and gloats
+const TUNNEL = { vance: [95, 64], laugh: 'Ha! Ha ha ha!', line: ['Too slow, claim-jumper. You’ll have to take the long way!', '[He’s still laughing as he walks off. You’re going to make him eat that line.]'] };
 // Vance is pinned under the rocks at the Deep Bore's north-west edge (tiles)
 const VANCE_SPOT = { x: 121, y: 57 };
 // The ending: the confrontation after the Excavator falls (he talks you into splitting it) and the end screen
@@ -264,10 +260,10 @@ const ENDING = {
   confront: ['[The Excavator crashes down. Its core rolls to your feet. Vance drags himself out of the rubble with his pistol up.]',
     'So. Here’s the thing.',
     '[The core cracks. Inside is a sliver of etched metal: a map fragment, one of five. It points into the Verdant.]',
-    '…He’s paying for all five. Of course he is.'],
-  reply: ['Fifty-fifty. Partners. Don’t make it weird.'],
+    '…Halvorsen’s paying for all five. Of course he is.'],
+  reply: ['Fifty-fifty. Partners. Don’t make it weird.', '[He doesn’t holster the pistol. You don’t turn your back on him.]'],
   open: 'The Excavator Core is in your pack. Inside it is one fifth of a map.',
-  deal: 'Vance limps after you to the blast door, already arguing about what fifty-fifty means.',
+  deal: 'Vance limps after you to the blast door, already arguing about what fifty-fifty means. He never holsters the pistol. Neither do you.',
   close: 'The Verdant waits. So does Halvorsen.'
 };
 
@@ -282,10 +278,6 @@ const PICKUPS = [
   { id: 'vigor2', kind: 'vigor', x: 93, y: 15 },
   { id: 'ammo3', kind: 'ammo', n: 16, x: 106, y: 48 },
   { id: 'drum', kind: 'drum', x: 122, y: 12 }, // +8 pulse rounds you can carry
-  // last-cams (SCENES): suit recorders from Vance's crew, found before the guardian they show; they can be replayed
-  { id: 'cam_pike', kind: 'cam', scene: 'pike', x: 53, y: 66 },
-  { id: 'cam_reyes1', kind: 'cam', scene: 'reyes1', x: 67, y: 31 },
-  { id: 'cam_reyes2', kind: 'cam', scene: 'reyes2', x: 96, y: 27 },
   // relay coils for Kestrel's relay terminal (js/story.js): one per area along the way
   { id: 'coil1', kind: 'coil', x: 60, y: 70 },
   { id: 'coil2', kind: 'coil', x: 109, y: 25 },
@@ -295,8 +287,9 @@ const PICKUPS = [
 // Tutorial markings painted on the ground near the crash site
 const SIGNS = [
   { x: 16, y: 78, t: 'WASD move · Space dodge' },
-  { x: 22, y: 71, t: 'Click light attack · Right-click heavy (hold to charge)' },
+  { x: 22, y: 71, t: 'Click to attack · a full combo breaks cracked rock' },
   { x: 32, y: 68, t: 'Red ground shows where attacks land — dodge out of it, not through it' },
+  { x: 68, y: 62, t: 'SERVICE TUNNEL → DEEP BORE' },
   { x: 40, y: 64, t: 'Break poise, then click or F to finish · click right after a dodge to counter · F weapon special · E fire' }
 ];
 
@@ -306,6 +299,7 @@ const REGIONS = [
   { name: 'Dust Flats', x0: 31, y0: 42, x1: 74, y1: 78, dark: 0 },
   { name: 'Relay Outpost Kestrel', x0: 44, y0: 8, x1: 84, y1: 42, dark: 0 },
   { name: 'Open-Cut Quarry', x0: 84, y0: 4, x1: 126, y1: 41, dark: .12 },
+  { name: 'Service Tunnel', x0: 75, y0: 60, x1: 96, y1: 68, dark: .35 },
   { name: 'The Deep Bore', x0: 117, y0: 48, x1: 150, y1: 82, dark: .5 },
   { name: 'Excavation Shaft', x0: 96, y0: 41, x1: 117, y1: 72, dark: .62 }
 ];

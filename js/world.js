@@ -62,6 +62,9 @@ const World = {
     // Excavation Shaft
     path([[104, 38], [105, 46], [107, 52], [110, 57], [114, 61], [118, 63]], 3.4, 5);
     circ(108, 54, 3.2, 5, 1);
+    // Service tunnel: the straight way from the Dust Flats to the Deep Bore. Vance blows it halfway (js/story.js), so it stays a dead end.
+    path([[66, 64], [100, 64], [112, 62]], 3, 5);
+    if (broken.tunnel) this.rubble(rock);
     // The Deep Bore (boss arena) and the way onward
     circ(130, 64, 12, 6, 1.2);
     for (const a of [.85, 2.25, 4.0, 5.4]) { const tx = Math.round(130 + Math.cos(a) * 9), ty = Math.round(64 + Math.sin(a) * 9); rect(tx - 1, ty - 1, tx, ty, 4); }
@@ -78,7 +81,7 @@ const World = {
     });
 
     // Light sources
-    for (const [x, y] of [[103, 41], [106.5, 47], [106, 52.5], [110.5, 55], [113, 59.5], [96, 15], [111, 31]]) this.lamps.push({ x: x * TILE, y: y * TILE });
+    for (const [x, y] of [[76, 64], [83, 64], [97, 64], [104, 64], [103, 41], [106.5, 47], [106, 52.5], [110.5, 55], [113, 59.5], [96, 15], [111, 31]]) this.lamps.push({ x: x * TILE, y: y * TILE });
     for (let k = 0; k < 10; k++) { const a = k / 10 * TAU + .3; if (Math.abs(angDiff(a, Math.PI)) < .35 || Math.abs(angDiff(a, 0)) < .35) continue; this.lamps.push({ x: (130 + Math.cos(a) * 10.6) * TILE, y: (64 + Math.sin(a) * 10.6) * TILE }); }
     this.lamps = this.lamps.filter(l => !this.solidPx0(l.x, l.y));
 
@@ -95,6 +98,14 @@ const World = {
       else if (ft === 7) { if (r < .08) D('crystal'); else if (r < .12) D('pebble'); }
       else if (ft === 6) { if (r < .05) D('debris'); }
     }
+  },
+  TUNNEL_BOMB: { x: 89, y: 64 },
+  rubble(rock) { const B = this.TUNNEL_BOMB; rock(B.x + .5, B.y + .5, 2.6); },
+  collapse() { // the bomb goes off: rock fills the tunnel around it
+    const W = this.W, B = this.TUNNEL_BOMB;
+    for (let y = B.y - 4; y <= B.y + 4; y++) for (let x = B.x - 4; x <= B.x + 4; x++) if (Math.hypot(x + .5 - B.x - .5, y + .5 - B.y - .5) < 2.6) this.t[y * W + x] = 0;
+    for (let k = 0; k < 14; k++) this.decor.push({ x: (B.x + .5 + rand(-4, 4)) * TILE, y: (B.y + .5 + rand(-1.5, 1.5)) * TILE, k: 'debris', s: Math.random() });
+    this.chunks.clear();
   },
   solidPx0(x, y) { const v = this.get(Math.floor(x / TILE), Math.floor(y / TILE)); return this.wallV(v); },
 

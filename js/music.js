@@ -26,7 +26,7 @@ const Music = {
     const n = c.sampleRate; this.noiseBuf = c.createBuffer(1, n, c.sampleRate); const ch = this.noiseBuf.getChannelData(0); for (let i = 0; i < n; i++) ch[i] = Math.random() * 2 - 1;
     this.timer = setInterval(() => this.tick(), 50);
   },
-  setVolume(v) { this.vol = v; try { localStorage.setItem('echoes-music-vol', v); } catch (e) { } if (this.out) this.out.gain.setTargetAtTime(v * .8, this.ctx.currentTime, .1); },
+  setVolume(v) { this.vol = v; Sfx.setVolume(v); try { localStorage.setItem('echoes-music-vol', v); } catch (e) { } if (this.out) this.out.gain.setTargetAtTime(v * .8, this.ctx.currentTime, .1); },
 
   set(mood) {
     if (!this.ctx || mood === this.mood) return;

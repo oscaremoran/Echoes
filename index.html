@@ -51,9 +51,26 @@ button:disabled{opacity:.38;cursor:default}
 .perk em{font-style:normal;font-size:13px;color:#b5a796;margin-top:auto}
 .perk.own{background:#163a34;border-color:var(--teal)}.perk.own em{color:var(--teal)}
 .perk:disabled{opacity:1}.perk:disabled:not(.own){opacity:.5}
-.tree{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:18px;margin-top:8px}
-.branch{display:flex;flex-direction:column}.branch h3{margin:8px 0 0}.branch>p{margin:0 0 10px}
-.branch .perk{width:100%;min-height:104px}
+.stree{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(220px,1fr);gap:20px;align-items:center;margin-top:8px}
+@media(max-width:720px){.stree{grid-template-columns:1fr}}
+.hexmap{width:100%;height:auto;display:block;overflow:visible}
+.hexmap .lk{stroke:rgba(239,230,214,.14);stroke-width:5}.hexmap .lk.on{stroke:var(--c);stroke-opacity:.75}
+.hexmap .bl{font:700 15px 'Chakra Petch',sans-serif;letter-spacing:.14em;text-anchor:middle}
+.hexmap .hub polygon{fill:#2e231e;stroke:var(--dust);stroke-width:2}
+.hexmap .hub text{text-anchor:middle;fill:var(--ink)}.hexmap .hub .n{font:700 26px 'Chakra Petch',sans-serif}.hexmap .hub .s{font:600 10px 'Chakra Petch',sans-serif;letter-spacing:.12em;fill:#b5a796}
+.hx{cursor:pointer;outline:none}
+.hx polygon{fill:#241b17;stroke:rgba(239,230,214,.22);stroke-width:2;transition:fill .15s}
+.hx .in{fill:none;stroke:none}
+.hx text{font:600 13px 'Chakra Petch',sans-serif;text-anchor:middle;fill:#8c8072;pointer-events:none}
+.hx.open polygon{stroke:var(--c)}.hx.open text{fill:var(--ink)}.hx.open .in{stroke:var(--c);stroke-opacity:.35;animation:hp 1.6s ease-in-out infinite}
+.hx.own polygon{fill:var(--c);stroke:var(--c)}.hx.own .in{stroke:#1c1412;stroke-opacity:.35;fill:none}.hx.own text{fill:#1c1412}
+.hx:hover polygon:first-child{fill:#3b2d26}.hx.own:hover polygon:first-child{fill:var(--c)}
+.hx.sel polygon:first-child,.hx:focus-visible polygon:first-child{stroke:#fff;stroke-width:4}
+@keyframes hp{50%{stroke-opacity:.9}}
+.sdet{border-left:3px solid var(--c);padding:6px 0 6px 18px;min-height:180px}
+.sdet .br{color:var(--c);font-weight:700;font-size:13px;letter-spacing:.1em;text-transform:uppercase;margin:0}
+.sdet h3{font-size:26px;color:var(--ink);margin:4px 0 10px}
+.sdet p{color:#d8ccb8;margin:0 0 16px}
 #mapC{display:block;cursor:default;max-width:100%;border:1px solid var(--line);border-radius:4px;margin:6px auto 0}
 .radio{font-family:ui-monospace,Menlo,monospace;font-size:15px;line-height:1.6;color:#cfe9e4;background:#12100f;border-left:3px solid var(--teal);padding:12px 16px;white-space:pre-line;max-width:none}
 .radio.human{font-family:'Chakra Petch',sans-serif;font-size:17px;color:var(--ink);border-left-color:var(--dust)}
@@ -82,12 +99,24 @@ button:disabled{opacity:.38;cursor:default}
 
 <div id="pause" class="ov"><div class="panel">
   <h2>Paused</h2>
-  <p class="muted">Red ground shows where an attack will land — dodge out of it; dodging gives no invulnerability. Shockwave rings have gaps: stand in one. Gates open once an area is cleared. Break an enemy’s poise, then press F for a finisher.</p>
-  <div class="keys"></div>
-  <label class="vol" for="musicVol"><span>Music volume</span><input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.6"></label>
+  <label class="vol" for="musicVol"><span>Volume · music and effects</span><input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.6"></label>
   <div id="leads"></div>
-  <div class="row"><button class="pri" id="bResume">Resume</button><button id="bRestart">Start over</button></div>
+  <div class="row end"><button class="pri" id="bResume">Resume</button><button id="bHelp">Help</button><button id="bOpts">Options</button></div>
+</div></div>
+
+<div id="help" class="ov"><div class="panel">
+  <h2>Help</h2>
+  <p class="muted">Red ground shows where an attack will land — dodge out of it; dodging gives no invulnerability. Shockwave rings have gaps: stand in one. Gates open once an area is cleared. Break an enemy’s poise, then click it for a finisher. You can’t use stations or pick things up while an enemy is hunting you.</p>
+  <div class="keys"></div>
+  <div class="row end"><button class="pri" id="helpX">Back</button></div>
+</div></div>
+
+<div id="opts" class="ov"><div class="panel">
+  <h2>Options</h2>
+  <p class="muted">Starting over erases all progress saved in this browser.</p>
+  <div class="row"><button id="bRestart">Start over</button></div>
   <p class="note"><a href="stats.html" style="color:var(--teal)">Internal stats and balance data</a></p>
+  <div class="row end"><button class="pri" id="optsX">Back</button></div>
 </div></div>
 
 <div id="perk" class="ov"><div class="panel" id="perkBody" style="max-width:920px"></div></div>

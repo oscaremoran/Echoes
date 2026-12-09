@@ -187,11 +187,11 @@ const chain = w => { let t = 0, dmg = 0; w.light.forEach((a, i) => { dmg += a.dm
 
 // ── weapons
 {
-  table('weapSum', [['Weapon'], ['Light chain', 'n'], ['Chain damage', 'n'], ['Chain time', 'n'], ['Light DPS', 'n'], ['Heavy damage', 'n'], ['Heavy charged', 'n'], ['Armour pierce', 'n'], ['Ability'], ['Traits']],
-    W.map(w => { const c = chain(w); return `<tr><td>${esc(w.name)}</td>${td(w.light.length + ' hits', 1)}${td(c.dmg, 1)}${td(f(c.t) + 's', 1)}${td(f(c.dps, 1), 1)}${td(w.heavy.dmg, 1)}${td(Math.round(w.heavy.dmg * 1.6), 1)}${td(pct(w.armorPen), 1)}<td>${esc(w.ability.name)} (${w.ability.cost} Resonance)</td><td>${[w.kinetic && 'kinetic', w.hyper && 'holds through hits', w.fast && '+25% vs agile'].filter(Boolean).map(t => `<span class="tag sp">${t}</span>`).join(' ')}</td></tr>`; }));
+  table('weapSum', [['Weapon'], ['Light chain', 'n'], ['Chain damage', 'n'], ['Chain time', 'n'], ['Light DPS', 'n'], ['Armour pierce', 'n'], ['Ability'], ['Traits']],
+    W.map(w => { const c = chain(w); return `<tr><td>${esc(w.name)}</td>${td(w.light.length + ' hits', 1)}${td(c.dmg, 1)}${td(f(c.t) + 's', 1)}${td(f(c.dps, 1), 1)}${td(pct(w.armorPen), 1)}<td>${esc(w.ability.name)} (${w.ability.cost} Resonance)</td><td>${[w.kinetic && 'kinetic', w.hyper && 'holds through hits', w.fast && '+25% vs agile'].filter(Boolean).map(t => `<span class="tag sp">${t}</span>`).join(' ')}</td></tr>`; }));
   const rows = [];
   for (const w of W) {
-    const list = [...w.light.map((a, i) => ['Light ' + (i + 1), a]), ['Heavy', w.heavy], ['Dodge-strike (×2 as a counter)', w.dstrike], ['Ability · ' + w.ability.name, w.ability]];
+    const list = [...w.light.map((a, i) => ['Light ' + (i + 1), a]), ['Dodge-strike (×2 as a counter)', w.dstrike], ['Ability · ' + w.ability.name, w.ability]];
     list.forEach(([n, a], i) => rows.push(`<tr>${i === 0 ? `<td rowspan="${list.length}">${esc(w.name)}</td>` : ''}<td>${esc(n)}</td>${td(a.w, 1)}${td(a.a, 1)}${td(a.r, 1)}${td(f(a.w + a.a + a.r), 1)}${td(a.dmg, 1)}${td(a.stg, 1)}${td(a.st || 0, 1)}${td(a.aoe ? 'r ' + a.radius : a.reach, 1)}${td(a.aoe ? '—' : a.width, 1)}${td(a.lunge || 0, 1)}${td(a.cancel, 1)}${td(a.charge ? a.charge + 's' : '', 1)}</tr>`));
   }
   table('weapT', [['Weapon'], ['Attack'], ['Wind-up', 'n'], ['Active', 'n'], ['Recovery', 'n'], ['Total', 'n'], ['Damage', 'n'], ['Stagger', 'n'], ['Stamina', 'n'], ['Reach', 'n'], ['Width', 'n'], ['Lunge', 'n'], ['Dodge-cancel', 'n'], ['Charge', 'n']], rows);

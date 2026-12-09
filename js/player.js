@@ -105,7 +105,6 @@ class Player {
       else this.startAttack('light');
       return true;
     }
-    if (I.peek('heavy') && this.canSpend()) { I.take('heavy'); this.startAttack('heavy'); return true; }
     if (limited) return false;
     if (I.take('heal')) {
       if (S.inj > 0 && this.hp < this.maxHp) { this.state = 'heal'; this.t = 0; return true; }
@@ -142,21 +141,16 @@ class Player {
     if (kind === 'light') {
       if (this.comboT <= 0 && this.state !== 'attack') this.combo = 0;
       a = W.light[this.combo % W.light.length]; this.comboIdx = this.combo; this.combo = (this.combo + 1) % W.light.length;
-    } else if (kind === 'heavy') { a = W.heavy; this.combo = 0; this.comboIdx = 0; }
-    else { a = spec; this.comboIdx = 0; }
+    } else { a = spec; this.comboIdx = 0; }
     this.isCounter = kind === 'dstrike' && this.closeCall > 0; if (this.isCounter) this.closeCall = 0;
     this.atk = Object.assign({ kind }, a); this.state = 'attack'; this.t = 0; this.hitSet = new Set();
-    this.charge = 0; this.chargeHold = kind === 'heavy' && !!a.charge; this.activeFired = false; this.comboT = 0;
+    this.charge = 0; this.chargeHold = false; this.activeFired = false; this.comboT = 0;
     this.face = this.aim; this.target = this.laneTarget(a); this.useSt(this.frenzyT > 0 ? 0 : a.st || 0);
     if (a.w >= .3) for (const e of G.enemies) if (e.d.agile && !e.dead && dist(this, e) < (a.reach || a.radius) + e.r + 70) e.threat();
   }
 
   updAttack(dt) {
     const a = this.atk, I = Input, W = this.weapon, rec = a.w + a.a, end = rec + a.r;
-    if (this.chargeHold) {
-      if (!I.down.heavy || this.charge >= a.charge) this.chargeHold = false;
-      else if (this.t >= a.w * .7) { this.charge += dt; this.t = a.w * .7; if (Math.random() < .3) G.burst(this.x, this.y, 1, W.col, 60, 2, .3); }
-    }
     if (this.t < a.w) { this.face = this.aim; this.target = this.laneTarget(a); this.hyper = !!W.hyper && this.t > a.w * .4; }
     else if (this.t < rec) {
       if (!this.activeFired) { this.activeFired = true; this.onActive(); }
@@ -169,7 +163,7 @@ class Player {
       if (I.peek('dodge') && this.canSpend()) { I.take('dodge'); this.startDodge(); return; }
     }
     // a click anywhere during the swing is remembered and fires the moment the chain window opens
-    if (I.take('light', 1)) this.queued = 'light'; else if (I.take('heavy', 1)) this.queued = 'heavy';
+    if (I.take('light', 1)) this.queued = 'light';
     if (this.queued && this.t >= rec + a.r * .25 && a.kind !== 'ability' && this.canSpend()) {
       const q = this.queued; this.queued = null; const fin = q === 'light' && G.finisherTarget();
       if (fin) this.startFinisher(fin); else this.startAttack(q); return;
@@ -192,15 +186,15 @@ class Player {
     }
     const ox = this.x + Math.cos(this.face) * (a.offset || 0), oy = this.y + Math.sin(this.face) * (a.offset || 0);
     if (a.quake) { G.shake(a.kind === 'ability' ? 10 : 7); G.ring(ox, oy, a.radius, '#ffd9a8'); G.burst(ox, oy, 18, '#b08a60', 220, 3, .6); Sfx.play('slam'); }
-    // cracked rock: heavy blows, kinetic weapons and abilities break it
-    const heavyish = a.kind !== 'light' || W.kinetic, pts = [];
+    // cracked rock: only the last hit of a full light combo breaks it
+    const comboEnd = a.kind === 'light' && this.comboIdx === W.light.length - 1, pts = [];
     if (a.aoe) { for (let k = 0; k < 12; k++) pts.push([ox + Math.cos(k / 12 * TAU) * a.radius * .8, oy + Math.sin(k / 12 * TAU) * a.radius * .8]); pts.push([ox, oy]); }
     else for (const f of [.45, .8, 1.05]) pts.push([this.x + Math.cos(this.face) * a.reach * f, this.y + Math.sin(this.face) * a.reach * f]);
     for (const [px, py] of pts) {
       const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
       if (World.get(tx, ty) !== 2) continue;
-      if (heavyish) G.breakWall(tx, ty);
-      else { Sfx.play('armor'); G.burst(px, py, 5, '#d9b48a', 120, 2, .3); G.toastOnce('crack', 'This rock is cracked. A heavier blow might break it.'); }
+      if (comboEnd) G.breakWall(tx, ty);
+      else { Sfx.play('armor'); G.burst(px, py, 5, '#d9b48a', 120, 2, .3); G.toastOnce('crack', `This rock is cracked. Land a full ${W.light.length}-hit combo on it to break it.`); }
       break;
     }
   }

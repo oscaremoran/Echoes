@@ -84,7 +84,7 @@ function botStep(bot, scope) {
   // ── offence
   const e = nearest, d = dist(e, P);
   if (sk.aimErr) { if (!bot.aimT || G.time > bot.aimT) { bot.aimT = G.time + .4; bot.aimO = (Math_random() * 2 - 1) * sk.aimErr; } const aa = angTo(P, e) + bot.aimO; setAim(P.x + Math.cos(aa) * 100, P.y + Math.sin(aa) * 100); } else setAim(e.x, e.y);
-  if (e.state === 'broken' && d < G.finRange(e) - 10 && !(sk.forgetFin && (bot.finRoll ??= Math_random()) < sk.forgetFin)) { Input.buf.interact = now(); return; }
+  if (e.state === 'broken' && d < G.finRange(e) - 10 && !(sk.forgetFin && (bot.finRoll ??= Math_random()) < sk.forgetFin)) { Input.buf.light = now(); return; }
   if (e.state !== 'broken') bot.finRoll = undefined;
   const W = P.weapon, reach = W.light[0].reach + e.r - 6;
   const busy = e.state === 'attack' && e.steps && !e.steps[e.step].proj;
@@ -96,7 +96,7 @@ function botStep(bot, scope) {
   if (d > reach) { if (!(busy && d < 200)) moveDir(navDir(P, e.x, e.y)); else moveDir(angTo(P, e) + 1.57); return; }
   if (P.state === 'free' || P.state === 'attack') {
     const open = e.state === 'stagger' || e.state === 'crashed' || e.state === 'broken' || (e.state === 'attack' && e.t > e.steps[e.step].w * e.wmul() + (e.steps[e.step].a || 0));
-    if (open && P.st > 40) Input.buf.heavy = now(); else Input.buf.light = now();
+    Input.buf.light = now();
   }
 }
 

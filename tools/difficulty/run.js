@@ -1,4 +1,4 @@
-G.init(); Story.radio = () => {}; Story.onDeath = () => {}; // the bot doesn't listen to Vance (his lines pause the game)
+G.init(); Story.radio = () => {}; Story.onDeath = () => {}; Story.update = () => {}; // the bot doesn't listen to Vance (his lines pause the game)
 const inReg = name => e => e.spawn !== undefined && (regionAt(SPAWNS[e.spawn][1], SPAWNS[e.spawn][2]) || {}).name === name;
 const at = (x, y) => P => { P.x = T2P(x); P.y = T2P(y); };
 const S = (fn) => ({ save: fn });

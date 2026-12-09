@@ -1,7 +1,8 @@
 'use strict';
-// ── Story: THE BIG SCORE (text in data.js: RADIO, SCENES, CALL, RELAY_TEXT, VANCE_SPOT, ENDING).
-// Vance talks over the radio; his dead crew's last-cams replay as holograms where it happened; Kestrel's relay, once
-// its three coils are back, taps Vance's channel; after the Excavator falls, Vance confronts you and you split it.
+// ── Story: THE BIG SCORE (text in data.js: RADIO, SCENES, TUNNEL, RELAY_TEXT, VANCE_SPOT, ENDING).
+// Vance talks over the radio; his dead crew's last moments replay as holograms when you walk into the place it happened;
+// he blows the service tunnel in your face; after the Excavator falls he confronts you and you split it.
+// Nothing story-related starts while an enemy is hunting you (G.engaged()), except the boss's own lines.
 // State lives in G.save.q:
 //   heard — radio keys already played · seen — last-cams watched · relay — 'active' | 'done' · coils — carried
 //   deal — 'deal' once Vance has talked you into splitting it
@@ -9,12 +10,14 @@ const RELAY = { x: 61, y: 33, name: 'Relay K-7', role: 'Kestrel maintenance term
 const SPEAKER_COL = { VANCE: '#ffb26b', 'VANCE (radio)': '#ffb26b', PIKE: '#7ff7e4', REYES: '#7ff7e4' };
 
 const Story = {
-  radioQ: [], gap: 0, transient: {}, scene: null, vance: null, confrontT: null, lastTaunt: -1,
+  radioQ: [], gap: 0, calmT: 0, transient: {}, scene: null, cut: null, runner: null, openFrom: null, vance: null, confrontT: null, lastTaunt: -1,
   q() { const S = G.save; return S.q || (S.q = {}); },
   seen() { const q = this.q(); return q.seen || (q.seen = {}); },
   reset() { // a fresh session (new game or continue)
     this.radioQ = []; this.gap = 1.2; this.transient = {}; this.scene = null; this.confrontT = null;
     this.vance = { x: T2P(VANCE_SPOT.x), y: T2P(VANCE_SPOT.y), face: .6, walk: 0 };
+    this.cut = null; this.runner = G.save.broken.tunnel ? null : { x: T2P(TUNNEL.vance[0]), y: T2P(TUNNEL.vance[1]), face: Math.PI, walk: 0, a: 1, leaving: false };
+    const H = this.q().heard; this.openFrom = H && H.open ? null : { x: G.player.x, y: G.player.y }; // his first line waits for your first steps
   },
 
   // ── Vance's radio: each line plays in the conversation panel, which pauses the game.
@@ -25,7 +28,8 @@ const Story = {
     if (RADIO[key]) this.radioQ.push(RADIO[key]);
   },
   updRadio(rdt) {
-    if (G.uiOpen || this.scene || !this.radioQ.length || (this.gap -= rdt) > 0) return;
+    if (G.engaged() && !G.bossActive) this.calmT = .8; else this.calmT -= rdt; // he waits until the fight is over
+    if (G.uiOpen || this.scene || this.cut || this.calmT > 0 || !this.radioQ.length || (this.gap -= rdt) > 0) return;
     const lines = this.radioQ.shift(); Sfx.play('radio');
     UI.dialog(this.VANCE_TALK, lines, () => { this.gap = .35; });
   },
@@ -61,7 +65,7 @@ const Story = {
     G.persist(); G.toast('Survey map synced — your map is complete (M)', 3.5); Sfx.play('station');
   },
 
-  // ── leads (HUD tracker, pause menu), recordings and the ending
+  // ── leads (HUD tracker, pause menu) and the ending
   leads() {
     const q = this.q(), out = [];
     if (q.relay === 'active') out.push(['Vance’s coils', (q.coils || 0) >= 3 ? 'Bring the coils to Kestrel’s relay terminal' : `Find the relay coils Vance pulled · ${q.coils || 0}/3`]);
@@ -70,13 +74,8 @@ const Story = {
   },
   done() {
     const q = this.q(), n = Object.keys(this.seen()).length, out = [];
-    if (q.relay === 'done') out.push('Vance’s coils — you tapped his channel and heard his buyer');
+    if (q.relay === 'done') out.push('Vance’s coils — Kestrel’s relay is back online');
     out.push(`Last-cams watched — ${n} of ${Object.keys(SCENES).length}`);
-    return out;
-  },
-  recordings() { // for the pause menu: watched last-cams and the tapped call, as transcripts
-    const out = Object.keys(SCENES).filter(id => this.seen()[id]).map(id => { const D = SCENES[id]; return { t: D.name, src: D.src, style: 'recorder', b: D.lines.map(([, w, s]) => `${w}: ${s}`).join('\n') }; });
-    if (this.q().relay === 'done') out.push({ t: 'The tapped call', src: 'Relay K-7 · Vance’s private channel', style: 'recorder', b: CALL.join('\n') });
     return out;
   },
   endingHTML() {
@@ -87,11 +86,20 @@ const Story = {
 
   // ── Vance in the Deep Bore: pinned through the fight, then he confronts you, then he follows you or he doesn't
   // someone still has something to say: Vance's radio, or his confrontation after the Excavator falls
-  busy() { return this.radioQ.length > 0 || (G.save.bossDead && !this.q().deal); },
+  busy() { return this.radioQ.length > 0 || !!this.scene || !!this.cut || (G.save.bossDead && !this.q().deal); },
   nearVance(p) { return G.save.bossDead && !this.q().deal && dist(p, this.vance) < 70; },
   update(dt) {
     const S = G.save, q = this.q(), V = this.vance, p = G.player;
-    if (!S.bossDead || !p) return;
+    if (!p || p.state === 'dead') return;
+    const calm = this.calmT <= 0 && !G.uiOpen;
+    if (this.openFrom && dist(p, this.openFrom) > 3 * TILE) { this.openFrom = null; this.radio('open'); }
+    // replays start when you walk into the place it happened
+    if (calm && !this.scene) for (const id in SCENES) { const A = SCENES[id].at; if (!this.seen()[id] && Math.hypot(p.x / TILE - A[0] - .5, p.y / TILE - A[1] - .5) < A[2]) { this.playScene(id); return; } }
+    // the service tunnel: halfway along, the bomb
+    const Rn = this.runner;
+    if (Rn && !Rn.leaving && !this.cut && p.x / TILE > World.TUNNEL_BOMB.x - 6 && p.x / TILE < World.TUNNEL_BOMB.x && Math.abs(p.y / TILE - World.TUNNEL_BOMB.y - .5) < 4) this.startCut();
+    if (Rn && Rn.leaving) { Rn.face = 0; Rn.x += 130 * dt; Rn.walk += 130 * dt * .15; if (Rn.x > T2P(TUNNEL.vance[0] + 6)) Rn.a -= dt * 1.5; if (Rn.a <= 0) this.runner = null; }
+    if (!S.bossDead) return;
     if (!q.deal) { // he limps over, then talks
       const d = dist(V, p);
       if (d > 60 && d < 700) this.step(V, angTo(V, p), 70 * dt);
@@ -113,6 +121,24 @@ const Story = {
       q.deal = 'deal'; G.persist(); Sfx.play('station');
       G.perkPending = Math.min(G.perkPending, .8); // the skill point from the Excavator, once he's done
     });
+  },
+
+  // ── the service tunnel: you see the bomb and back off, Vance blows it, laughs, gloats, and leaves
+  startCut() { const p = G.player; this.cut = { t: 0, x0: p.x, y0: p.y, boom: false, talked: false }; p.vx = p.vy = 0; G.banner = null; Input.clear(); },
+  updCut(rdt) {
+    const C = this.cut, p = G.player, B = World.TUNNEL_BOMB, bx = T2P(B.x), by = T2P(B.y), t0 = C.t; C.t += rdt;
+    p.face = p.aim = Math.atan2(by - p.y, bx - p.x);
+    if (C.t > .45 && C.t < 1.2) { const u = clamp((C.t - .45) / .7, 0, 1), e = 1 - (1 - u) * (1 - u); p.x = C.x0 - e * 3.5 * TILE; p.walk = (p.walk || 0) + rdt * 14; } // you back away
+    if (!C.boom && C.t >= 1.25) {
+      C.boom = true; G.save.broken.tunnel = true; World.collapse(); G.persist();
+      G.burst(bx, by, 70, '#ffb347', 460, 5, 1.3); G.burst(bx, by, 50, '#8a6a50', 300, 6, 1.6); G.ring(bx, by, 160, '#ffd27a'); G.shakeV = 20;
+      Sfx.play('slam'); Sfx.play('break');
+    }
+    if (C.t >= 3 && !C.talked) { C.talked = true; UI.dialog({ name: 'Vance', role: 'Past the rubble', human: true }, TUNNEL.line, () => { this.cut = null; if (this.runner) this.runner.leaving = true; this.gap = Math.max(this.gap, 1); }); }
+    for (const q of G.parts) { q.x += q.vx * rdt; q.y += q.vy * rdt; q.vx *= Math.exp(-4 * rdt); q.vy *= Math.exp(-4 * rdt); q.life -= rdt; } G.parts = G.parts.filter(q => q.life > 0);
+    for (const r of G.rings) r.t += rdt; G.rings = G.rings.filter(r => r.t < .45);
+    G.shakeV *= Math.exp(-6 * rdt);
+    const Rn = this.runner; if (Rn) { G.cam.x = lerp(G.cam.x, (p.x + Rn.x) / 2, 1 - Math.exp(-4 * rdt)); G.cam.y = lerp(G.cam.y, (p.y + Rn.y) / 2, 1 - Math.exp(-4 * rdt)); }
   },
 
   // ── last-cams: a hologram replay where it happened. The world holds still while it plays; F or Space skips.
@@ -194,6 +220,25 @@ const Story = {
       if (on) { g.strokeStyle = `rgba(95,242,214,${.4 + .4 * Math.sin(t * 4)})`; g.beginPath(); g.arc(x + 9, y - 44, 6 + (t * 12) % 10, -2.4, -.7); g.stroke(); }
       if (this.hasNews() && Math.hypot(G.player.x - x, G.player.y - y) < 260) { const b = Math.sin(t * 5) * 2; g.fillStyle = '#ffd27a'; g.beginPath(); g.moveTo(x, y - 50 + b); g.lineTo(x + 5, y - 58 + b); g.lineTo(x - 5, y - 58 + b); g.fill(); }
     }
+    // the service tunnel: the bomb, and Vance waiting past it until it blows
+    if (!G.save.broken.tunnel) {
+      const bx = T2P(World.TUNNEL_BOMB.x), by = T2P(World.TUNNEL_BOMB.y);
+      if (vis({ x: bx, y: by }, 80)) {
+        g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(bx, by + 10, 22, 8, 0, 0, TAU); g.fill();
+        for (const [dx, dy] of [[-9, 0], [9, 0], [0, -7]]) { g.fillStyle = '#7a3a2a'; g.beginPath(); g.ellipse(bx + dx, by + dy, 8, 10, 0, 0, TAU); g.fill(); g.fillStyle = '#d8842f'; g.fillRect(bx + dx - 8, by + dy - 2, 16, 3); }
+        g.fillStyle = '#2b3036'; g.fillRect(bx - 7, by - 2, 14, 8);
+        const fast = this.cut ? 14 : 4; g.fillStyle = Math.sin(G.time * fast) > 0 ? '#ff3b2a' : '#5a1a14'; g.beginPath(); g.arc(bx, by + 2, 2.5, 0, TAU); g.fill();
+        g.strokeStyle = '#3a3330'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(bx + 6, by + 2); g.quadraticCurveTo(bx + 30, by - 10, bx + 60, by + 4); g.stroke(); // the wire runs to Vance's side
+      }
+    }
+    const Rn = this.runner;
+    if (Rn && vis(Rn, 80)) {
+      g.save(); g.globalAlpha = clamp(Rn.a, 0, 1); this.drawHuman(g, Rn.x, Rn.y, Rn.face, Rn.walk, this.VANCE_PAL);
+      g.font = '600 12px "Chakra Petch",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#ffb26b'; g.fillText('Vance', Rn.x, Rn.y - 22);
+      const C = this.cut;
+      if (C && C.t > 1.8) { const k = clamp((C.t - 1.8) * 3, 0, 1), j = Math.sin(G.time * 30) * 1.5; g.globalAlpha *= k; g.font = '700 18px "Chakra Petch",sans-serif'; g.fillStyle = '#ffd27a'; g.fillText(TUNNEL.laugh, Rn.x + j, Rn.y - 40 - (C.t - 1.8) * 6); }
+      g.restore();
+    }
     // Vance: pinned under rocks until the Excavator falls, then on his feet
     const V = this.vance;
     if (V && vis(V, 80)) {
@@ -203,13 +248,6 @@ const Story = {
       if (pinned || !q.deal) { g.font = '600 12px "Chakra Petch",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#ffb26b'; g.fillText('Vance', V.x, V.y - 22); }
       if (!pinned && !q.deal) { const b = Math.sin(t * 5) * 2; g.fillStyle = '#ffd27a'; g.font = '700 14px "Chakra Petch",sans-serif'; g.fillText('!', V.x, V.y - 36 + b); }
     }
-  },
-  drawCam(g, k, x, y) { // a last-cam: a cracked helmet with its recorder light still blinking
-    const fresh = !this.seen()[k.scene], blink = Math.sin(G.time * 5 + k.x) > 0;
-    g.fillStyle = '#c9c2b4'; g.beginPath(); g.arc(x, y, 9, Math.PI, 0); g.fill(); g.fillRect(x - 9, y, 18, 4);
-    g.fillStyle = '#3a3330'; g.fillRect(x - 7, y - 4, 14, 5); g.strokeStyle = '#3a3330'; g.lineWidth = 1; g.beginPath(); g.moveTo(x - 2, y - 9); g.lineTo(x + 1, y - 5); g.stroke();
-    g.fillStyle = blink ? '#7ff7e4' : '#1f5a52'; g.beginPath(); g.arc(x + 6, y - 6, 2, 0, TAU); g.fill();
-    if (fresh) { g.font = '700 14px "Chakra Petch",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#ffd27a'; g.fillText('!', x, y - 18 + (blink ? -2 : 0)); }
   },
   // the hologram, drawn above the darkness: crew in teal, hostiles in red, with scanlines and a flicker
   drawScene(cx, cy, k) {

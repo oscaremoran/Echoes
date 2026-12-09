@@ -77,7 +77,6 @@ Object.assign(G, {
     this.bossSealed = false; this.bossActive = false; this.dying = false; this.ended = false; this.region = null;
     this.parts = []; this.nums = []; this.rings = []; this.decals = []; this.ghosts = []; this.toasts = [];
     this.respawnEnemies(); this.running = true; Story.reset();
-    if (!save) { this.toast('Your skiff is wrecked. Vance’s crew is somewhere ahead — head north-east across the Dust Flats.', 5); this.toast('Read the ground markings — they teach the basics.', 4); Story.radio('open'); }
     this.persist();
   },
   // keepRegion: the area you're resting in — its enemies are left exactly as they are (dead stay dead)
@@ -105,6 +104,8 @@ Object.assign(G, {
   toast(msg, dur = 2.4) { if (this.toasts.some(t => t.msg === msg)) return; this.toasts.push({ msg, t: 0, dur }); if (this.toasts.length > 4) this.toasts.shift(); },
   toastOnce(key, msg) { if (this.once[key]) return; this.once[key] = true; this.toast(msg, 3.6); },
   addXp(n) { this.save.xp += n; },
+  // an enemy is hunting you: while this holds you can't use things, and nothing story-related starts
+  engaged() { const p = this.player; return this.bossActive || this.enemies.some(e => !e.dead && !e.dormant && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 900); },
   perk(id) { return !!(this.save && this.save.perks[id]); },
   ammoMax() { return PISTOL.max + (this.save.ammoBonus || 0); },
   // Afterimage: a dodge leaves an echo of you; some nearby enemies go for it instead
@@ -214,19 +215,22 @@ Object.assign(G, {
   // ── interaction
   nearInteract() {
     const p = this.player;
-    const fe = this.finisherTarget(); if (fe) return { type: 'fin', e: fe, label: 'Finisher' };
+    const it = this.nearUse(p); if (it && this.engaged()) return { type: 'blocked', label: 'Not while enemies are hunting you' };
+    return it;
+  },
+  nearUse(p) { // the station, pickup or terminal in reach, if any
     if (Story.near(p)) return { type: 'terminal', label: 'Use Relay K-7 terminal' };
     if (Story.nearVance(p)) return { type: 'vance', label: 'Talk to Vance' };
     for (const s of STATIONS) if (Math.hypot(p.x - T2P(s.x), p.y - T2P(s.y)) < 56) return { type: 'station', s, label: this.save.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station' };
     for (const k of PICKUPS) {
-      if (k.kind === 'ammo' || (k.kind !== 'cam' && this.save.taken[k.id])) continue;
-      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'cam' ? 'Watch: ' + SCENES[k.scene].name : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : k.kind === 'coil' ? 'Take relay coil' : k.kind === 'drum' ? 'Take pulse ammunition drum' : 'Take medical injector' };
+      if (k.kind === 'ammo' || this.save.taken[k.id]) continue;
+      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : k.kind === 'coil' ? 'Take relay coil' : k.kind === 'drum' ? 'Take pulse ammunition drum' : 'Take medical injector' };
     }
     return null;
   },
-  interact() { // F: finisher if something is broken, else use what's here, else the weapon special
+  interact() { // F: use what's here, else the weapon special (finishers are a click)
     const it = this.nearInteract(); if (!it) { this.player.tryAbility(); return; }
-    if (it.type === 'fin') this.player.startFinisher(it.e);
+    if (it.type === 'blocked') Sfx.play('empty');
     else if (it.type === 'terminal') Story.useTerminal();
     else if (it.type === 'vance') Story.confront();
     else if (it.type === 'station') this.rest(it.s);
@@ -234,7 +238,6 @@ Object.assign(G, {
   },
   takePickup(k) {
     const S = this.save;
-    if (k.kind === 'cam') { Story.playScene(k.scene); return; }
     S.taken[k.id] = true; Sfx.play('pickup'); this.burst(T2P(k.x), T2P(k.y), 16, '#5ff2d6', 140, 2, .6);
     Story.onPickup(k);
     if (k.kind === 'weapon') {
@@ -292,6 +295,7 @@ Object.assign(G, {
   // ── simulation
   update(rdt) {
     Input.tick();
+    if (Story.cut) { this.time += rdt; Story.updCut(rdt); Music.update(this); return; } // the tunnel bomb: a short cutscene
     if (Story.scene) { // a last-cam replay: the world holds still and the camera watches the hologram
       this.time += rdt; Story.updScene(rdt); const sc = Story.scene;
       if (sc) { const k = 1 - Math.exp(-4 * rdt); this.cam.x = lerp(this.cam.x, T2P(sc.D.cam[0]), k); this.cam.y = lerp(this.cam.y, T2P(sc.D.cam[1]), k); }
@@ -592,12 +596,11 @@ Object.assign(G, {
     // pickups: every item floats above its shadow inside a pulsing halo in its own colour, brighter when you're in reach
     const near = this.nearInteract(), pk = near && near.type === 'pickup' ? near.k : null;
     for (const k of PICKUPS) {
-      if (k.kind !== 'cam' && S.taken[k.id]) continue;
+      if (S.taken[k.id]) continue;
       const x = T2P(k.x), gy = T2P(k.y); if (!vis({ x, y: gy })) continue;
       const fl = Math.sin(t * 2.6 + k.x * .7), y = gy - 12 + fl * 3; // hovering 9–15px up
       this.itemGlow(g, x, gy, y, this.itemCol(k), k === pk || (k.kind === 'ammo' && Math.hypot(p.x - x, p.y - gy) < 60), fl);
-      if (k.kind === 'cam') Story.drawCam(g, k, x, y);
-      else if (k.kind === 'ammo' || k.kind === 'drum') { g.fillStyle = '#4a525a'; g.fillRect(x - 10, y - 6, 20, 12); g.fillStyle = '#8ff7ff'; g.fillRect(x - 6, y - 2, 12, 4); }
+      if (k.kind === 'ammo' || k.kind === 'drum') { g.fillStyle = '#4a525a'; g.fillRect(x - 10, y - 6, 20, 12); g.fillStyle = '#8ff7ff'; g.fillRect(x - 6, y - 2, 12, 4); }
       else if (k.kind === 'weapon') { g.save(); g.translate(x - 16, y); g.rotate(-.5); Player.prototype.drawWeapon(g, WEAPONS[k.w]); g.restore(); }
       else if (k.kind === 'coil') { g.fillStyle = '#4a525a'; g.fillRect(x - 9, y - 7, 18, 14); g.fillStyle = '#c87533'; for (let j = -6; j <= 6; j += 3) g.fillRect(x + j - 1, y - 5, 2, 10); g.fillStyle = '#ffd9a0'; g.fillRect(x - 9, y - 1, 18, 2); }
       else if (k.kind === 'vigor') { g.fillStyle = '#e1d6c1'; g.fillRect(x - 4, y - 10, 8, 18); g.fillStyle = '#e0503f'; g.fillRect(x - 4, y - 5, 8, 9); g.fillStyle = '#ffb3a8'; g.fillRect(x - 1, y - 8, 2, 14); }
@@ -607,9 +610,8 @@ Object.assign(G, {
     // dropped experience
     if (S.drop) { const x = S.drop.x, y = S.drop.y + Math.sin(t * 3) * 3; const gr = g.createRadialGradient(x, y, 1, x, y, 26); gr.addColorStop(0, 'rgba(200,255,244,.9)'); gr.addColorStop(1, 'rgba(95,242,214,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, 26, 0, TAU); g.fill(); }
   },
-  // ── item highlight: colour per kind; watched last-cams fade to a pale glow
+  // ── item highlight: colour per kind
   itemCol(k) {
-    if (k.kind === 'cam') return Story.seen()[k.scene] ? '170,220,225' : '255,210,122';
     return { drum: '143,247,255', weapon: '95,242,214', injector: '95,242,214', vigor: '255,110,95', ammo: '143,247,255', coil: '230,140,70' }[k.kind] || '255,255,255';
   },
   // shadow on the ground (gy), halo and ring around the item floating at y; hot = in reach
@@ -646,7 +648,7 @@ Object.assign(G, {
     for (const d of World.decor) if (d.k === 'crystal' && Math.abs(d.x - cx) < 900 && Math.abs(d.y - cy) < 700) light(d.x, d.y, 60, .5);
     if (this.boss && !this.boss.dead && !this.boss.dormant) light(this.boss.x, this.boss.y, 200, .7);
     if (this.save.drop) light(this.save.drop.x, this.save.drop.y, 90, .8);
-    for (const it of PICKUPS) if (it.kind === 'cam' || !this.save.taken[it.id]) light(T2P(it.x), T2P(it.y) - 10, 70, .75);
+    for (const it of PICKUPS) if (!this.save.taken[it.id]) light(T2P(it.x), T2P(it.y) - 10, 70, .75);
     light(T2P(RELAY.x), T2P(RELAY.y) - 10, 80, .7);
     if (Story.vance) light(Story.vance.x, Story.vance.y, 110, .85);
     lg.globalCompositeOperation = 'source-over';
@@ -711,7 +713,8 @@ const HUD = {
     }
     // interaction prompt
     const it = !Gm.dying && !Story.scene && Gm.nearInteract();
-    if (it) { g.textAlign = 'center'; g.font = F(600, 16); const s = `F   ${it.label}`, w = g.measureText(s).width + 28; g.fillStyle = 'rgba(20,14,12,.82)'; g.fillRect(W / 2 - w / 2, H - 150, w, 34); g.fillStyle = '#7ff7e4'; g.fillText(s, W / 2, H - 128); }
+    const fin = !Gm.dying && !Story.scene && Gm.finisherTarget(); // finishers are a click now; say so
+    if (it || fin) { g.textAlign = 'center'; g.font = F(600, 16); const s = fin ? 'Click   Finisher' : `F   ${it.label}`, w = g.measureText(s).width + 28; g.fillStyle = 'rgba(20,14,12,.82)'; g.fillRect(W / 2 - w / 2, H - 150, w, 34); g.fillStyle = '#7ff7e4'; g.fillText(s, W / 2, H - 128); }
     // toasts
     g.textAlign = 'center'; g.font = F(500, 16);
     Gm.toasts.forEach((t, i) => { const a = Math.min(1, t.t * 4, (t.dur - t.t) * 2); g.globalAlpha = a; const w = Math.min(W - 40, g.measureText(t.msg).width + 30); g.fillStyle = 'rgba(20,14,12,.8)'; g.fillRect(W / 2 - w / 2, 92 + i * 38, w, 30); g.fillStyle = '#efe6d6'; g.fillText(t.msg, W / 2, 112 + i * 38, W - 60); });
@@ -735,8 +738,8 @@ const HUD = {
 
 // ── DOM overlays: start, station, reader, pause, ending
 const UI = {
-  KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed — no invulnerability)'], ['Click', 'Light thrust chain · on a broken enemy: finisher · during or right after a dodge: dodge-strike'], ['Right-click', 'Heavy · Hold: charge'],
-    ['E', 'Fire Pulse Pistol'], ['F', 'Tap: finisher, or use a station or pickup, otherwise weapon special · Hold: injector'],
+  KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed — no invulnerability)'], ['Click', 'Thrust combo (the last hit breaks cracked rock) · on a broken enemy: finisher · during or right after a dodge: dodge-strike'],
+    ['E', 'Fire Pulse Pistol'], ['F', 'Tap: use a station or pickup, otherwise weapon special · Hold: injector'],
     ['X', 'Swap weapon'], ['Tab', 'Lock on / cycle'], ['M', 'Map'], ['Esc', 'Pause']],
   $(id) { return document.getElementById(id); },
   init() {
@@ -753,6 +756,8 @@ const UI = {
     const mv = this.$('musicVol'); mv.value = Music.vol; try { const v = parseFloat(localStorage.getItem('echoes-music-vol')); if (!isNaN(v)) mv.value = v; } catch (e) { }
     mv.oninput = () => Music.setVolume(parseFloat(mv.value));
     this.$('bResume').onclick = () => this.close();
+    this.$('bHelp').onclick = () => this.open('help'); this.$('helpX').onclick = () => this.open('pause');
+    this.$('bOpts').onclick = () => this.open('opts'); this.$('optsX').onclick = () => this.open('pause');
     let armed2 = false;
     this.disarm = () => { armed2 = false; this.$('bRestart').textContent = 'Start over'; }; // every pause starts disarmed
     this.$('bRestart').onclick = () => {
@@ -768,24 +773,61 @@ const UI = {
     };
     G.uiOpen = true; this.cur = 'start';
   },
-  open(id) { this.close(true); if (id === 'pause') { if (this.disarm) this.disarm(); this.fillLeads(); } if (G.player) G.player.shotHold = null; this.cur = id; this.$(id).classList.add('show'); G.uiOpen = true; Input.clear(); const b = this.$(id).querySelector('button.pri, button'); if (b) b.focus(); },
+  open(id) { this.close(true); if (id === 'pause' || id === 'opts') { if (this.disarm) this.disarm(); if (id === 'pause') this.fillLeads(); } if (G.player) G.player.shotHold = null; this.cur = id; this.$(id).classList.add('show'); G.uiOpen = true; Input.clear(); const b = this.$(id).querySelector('button.pri, button'); if (b) b.focus(); },
   close(keep) { document.querySelectorAll('.ov').forEach(o => o.classList.remove('show')); if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); if (!keep) { G.uiOpen = false; this.cur = null; Input.clear(); } },
-  // Skill tree: spend points earned from guardians and the Excavator. back: a station to return to when done.
+  // Skill tree: a board of hex nodes, one arm per branch out from a hub. Click a node to see it; learn it from the side panel.
+  // back: a station to return to when done.
+  BRANCH_COL: { blade: '#ffb26b', motion: '#7ff7e4', pistol: '#9fc2ff' },
   skillTree(back) {
-    const S = G.save, el = this.$('perkBody'), sp = S.sp || 0;
-    const node = P => {
-      const own = S.perks[P.id], r = perkReq(P), ok = G.canTakePerk(P);
-      const note = own ? 'Learned' : r && !S.perks[r.id] ? `Needs ${r.name}` : sp ? 'Click to learn' : 'Needs a skill point';
-      return `<button class="perk${own ? ' own' : ''}" data-perk="${P.id}" ${ok ? '' : 'disabled'} aria-pressed="${!!own}"><b>${P.name}</b><span>${P.desc}</span><em>${note}</em></button>`;
-    };
+    const S = G.save, el = this.$('perkBody'), sp = S.sp || 0, cx = 320, cy = 250, step = 80, R = 37;
+    const ang = { blade: -150, motion: -30, pistol: 90 };
+    const pos = P => { const a = ang[P.branch] * Math.PI / 180; return [cx + Math.cos(a) * step * P.tier, cy + Math.sin(a) * step * P.tier]; };
+    const hex = (x, y, r) => Array.from({ length: 6 }, (_, i) => { const a = Math.PI / 6 + i * Math.PI / 3; return `${(x + Math.cos(a) * r).toFixed(1)},${(y + Math.sin(a) * r).toFixed(1)}`; }).join(' ');
+    const state = P => S.perks[P.id] ? 'own' : G.canTakePerk(P) ? 'open' : 'locked';
+    if (!this.treeSel || !PERKS.some(p => p.id === this.treeSel)) this.treeSel = (PERKS.find(p => state(p) === 'open') || PERKS[0]).id;
+    const words = n => { const w = n.split(' '); if (w.length < 2 || n.length < 10) return [n]; const h = Math.ceil(w.length / 2); return [w.slice(0, h).join(' '), w.slice(h).join(' ')]; };
+    let lines = '', nodes = '', labels = '';
+    for (const B of BRANCHES) {
+      const ps = PERKS.filter(p => p.branch === B.id).sort((a, b) => a.tier - b.tier), col = this.BRANCH_COL[B.id];
+      let [px, py] = [cx, cy];
+      for (const P of ps) { const [x, y] = pos(P); lines += `<line x1="${px}" y1="${py}" x2="${x}" y2="${y}" class="lk ${S.perks[P.id] ? 'on' : ''}" style="--c:${col}"/>`; [px, py] = [x, y]; }
+      const a = ang[B.id] * Math.PI / 180, lx = cx + Math.cos(a) * step * 4.72, ly = cy + Math.sin(a) * step * 4.72 + 4; // the branch name past its last node
+      labels += `<text x="${lx}" y="${ly}" class="bl" fill="${col}">${B.name.toUpperCase()}</text>`;
+      for (const P of ps) {
+        const [x, y] = pos(P), st = state(P), sel = P.id === this.treeSel, w = words(P.name);
+        nodes += `<g class="hx ${st}${sel ? ' sel' : ''}" data-perk="${P.id}" tabindex="0" role="button" aria-label="${P.name}, ${st === 'own' ? 'learned' : st === 'open' ? 'can learn' : 'locked'}" style="--c:${col}">
+          <polygon points="${hex(x, y, R)}"/><polygon class="in" points="${hex(x, y, R - 6)}"/>
+          ${w.map((t, i) => `<text x="${x}" y="${y + 4 + (i - (w.length - 1) / 2) * 14}"${t.length > 10 ? ' style="font-size:11px"' : ''}>${t}</text>`).join('')}</g>`;
+      }
+    }
+    const hub = `<g class="hub"><polygon points="${hex(cx, cy, 46)}"/><text x="${cx}" y="${cy - 2}" class="n">${sp}</text><text x="${cx}" y="${cy + 16}" class="s">POINT${sp === 1 ? '' : 'S'}</text></g>`;
+    const P = PERKS.find(p => p.id === this.treeSel), B = BRANCHES.find(b => b.id === P.branch), st = state(P), r = perkReq(P);
+    const why = st === 'own' ? 'Learned' : r && !S.perks[r.id] ? `Learn ${r.name} first` : !sp ? 'Needs a skill point — beat a guardian or the Excavator' : '';
     el.innerHTML = `<h2>Skill tree</h2>
-      <p class="muted">Each guardian and the Excavator grant one skill point. Within a branch, learn from the top down.</p>
-      <p class="big">${sp} <small>skill point${sp === 1 ? '' : 's'} to spend</small></p>
-      <div class="tree">${BRANCHES.map(B => `<div class="branch"><h3>${B.name}</h3><p class="muted">${B.blurb}</p>${PERKS.filter(p => p.branch === B.id).sort((a, b) => a.tier - b.tier).map(node).join('<i class="link"></i>')}</div>`).join('')}</div>
-      <div class="row end"><button class="pri" id="treeX">${back ? 'Back to station' : sp ? 'Later' : 'Done'}</button></div>`;
-    el.querySelectorAll('[data-perk]').forEach(b => b.onclick = () => { G.applyPerk(b.dataset.perk); this.skillTree(back); });
+      <p class="muted">Each guardian and the Excavator grant one skill point. Each branch is learned from the hub outward.</p>
+      <div class="stree">
+        <svg viewBox="-10 -6 660 640" class="hexmap" role="group" aria-label="Skill tree">${lines}${hub}${labels}${nodes}</svg>
+        <div class="sdet" style="--c:${this.BRANCH_COL[P.branch]}">
+          <p class="br">${B.name} · tier ${P.tier}</p><h3>${P.name}</h3><p>${P.desc}</p>
+          ${st === 'open' ? `<button class="pri" id="sLearn">Learn · 1 point</button>` : `<p class="muted">${why}</p>`}
+        </div>
+      </div>
+      <div class="row end"><button class="${st === 'open' ? '' : 'pri'}" id="treeX">${back ? 'Back to station' : sp ? 'Later' : 'Done'}</button></div>`;
+    el.querySelectorAll('[data-perk]').forEach(n => { const pick = () => { this.treeSel = n.dataset.perk; this.skillTree(back); const m = this.$('perkBody').querySelector(`[data-perk="${n.dataset.perk}"]`); if (m) m.focus(); }; n.onclick = pick; n.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } }; });
+    const L = this.$('sLearn'); if (L) L.onclick = () => { G.applyPerk(P.id); this.skillTree(back); };
     this.$('treeX').onclick = () => back ? this.station(back) : this.close();
     if (this.cur !== 'perk') this.open('perk');
+  },
+  // Stats: spend experience on levels — Vitality, Endurance, Strength
+  stats(st) {
+    const S = G.save, p = G.player, cost = levelCost(S.level), el = this.$('stBody');
+    const attrs = [['vit', 'Vitality', `Max health ${p.maxHp} → ${p.maxHp + 10}`], ['end', 'Endurance', `Max stamina ${p.maxSt} → ${p.maxSt + 8}`], ['str', 'Strength', `Melee damage +${S.lv.str * 6}% → +${S.lv.str * 6 + 6}%`]];
+    el.innerHTML = `<h2>Stats</h2>
+      <div class="row spread"><span class="big">${S.xp.toLocaleString()} <small>experience</small></span><span class="muted">Level ${S.level} · next level costs ${cost.toLocaleString()}</span></div>
+      <div class="attr">${attrs.map(([k, n, d]) => `<b>${n} <small>${S.lv[k]}</small></b><span class="muted">${d}</span><button data-lv="${k}" ${S.xp < cost ? 'disabled' : ''}>Level up</button>`).join('')}</div>
+      <div class="row end"><button class="pri" id="statX">Back to station</button></div>`;
+    el.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => { const c = levelCost(S.level); if (S.xp < c) return; S.xp -= c; S.level++; S.lv[b.dataset.lv]++; p.hp = p.maxHp; p.st = p.maxSt; Sfx.play('pickup'); G.persist(); this.stats(st); });
+    this.$('statX').onclick = () => this.station(st);
   },
   // Area map: what you've explored, stations, guardians, items and where your experience fell
   map() {
@@ -814,11 +856,10 @@ const UI = {
       if (!any) continue; const x = (R.x0 + R.x1) / 2 * k, y = (R.y0 + R.y1) / 2 * k;
       g.lineWidth = 4; g.strokeStyle = 'rgba(20,14,12,.8)'; g.strokeText(R.name, x, y); g.fillStyle = 'rgba(243,231,210,.85)'; g.fillText(R.name, x, y);
     }
-    for (const k2 of PICKUPS) if (seen(k2.x, k2.y) && !S.taken[k2.id] && k2.kind !== 'cam') dot(k2.x, k2.y, k2.kind === 'vigor' ? '#e0503f' : k2.kind === 'ammo' || k2.kind === 'drum' ? '#8ff7ff' : k2.kind === 'coil' ? '#c87533' : '#5ff2d6', 4);
+    for (const k2 of PICKUPS) if (seen(k2.x, k2.y) && !S.taken[k2.id]) dot(k2.x, k2.y, k2.kind === 'vigor' ? '#e0503f' : k2.kind === 'ammo' || k2.kind === 'drum' ? '#8ff7ff' : k2.kind === 'coil' ? '#c87533' : '#5ff2d6', 4);
     for (const st of STATIONS) if (seen(st.x, st.y)) dot(st.x, st.y, S.stations[st.id] ? '#5ff2d6' : '#8a847a', 6, S.stations[st.id] ? st.name : 'Station (not attuned)');
     for (const e of G.enemies) if ((e.d.mini || e.d.boss) && !e.dead && seen(Math.floor(e.home.x / TILE), Math.floor(e.home.y / TILE))) dot(e.home.x / TILE - .5, e.home.y / TILE - .5, '#d9483b', 7, e.d.name, '#ff8a7a');
     if (seen(RELAY.x, RELAY.y)) dot(RELAY.x, RELAY.y, '#f3e7d2', 5, RELAY.name, '#f3e7d2');
-    for (const k2 of PICKUPS) if (k2.kind === 'cam' && seen(k2.x, k2.y) && !Story.seen()[k2.scene]) dot(k2.x, k2.y, '#ffd27a', 4);
     if (S.drop) dot(S.drop.x / TILE - .5, S.drop.y / TILE - .5, '#c8fff4', 6, `${S.drop.amt} XP`, '#7ff7e4');
     const p = G.player, px = p.x / TILE * k, py = p.y / TILE * k;
     g.save(); g.translate(px, py); g.rotate(p.face); g.fillStyle = '#fff'; g.strokeStyle = '#140e0d'; g.lineWidth = 2; g.beginPath(); g.moveTo(9, 0); g.lineTo(-6, -6); g.lineTo(-3, 0); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke(); g.restore();
@@ -827,10 +868,7 @@ const UI = {
   fillLeads() {
     const el = this.$('leads'); if (!el || !G.save) return;
     const open = Story.leads(), done = Story.done();
-    const recs = Story.recordings();
-    el.innerHTML = (open.length ? `<h3>Leads</h3>${open.map(([t, d]) => `<p class="muted"><b style="color:var(--ink)">${t}</b> — ${d}</p>`).join('')}` : '')
-      + (recs.length ? `<h3>Recordings</h3><div class="row">${recs.map((r, i) => `<button data-rec="${i}">${r.t}</button>`).join('')}</div>` : '');
-    el.querySelectorAll('[data-rec]').forEach(b => b.onclick = () => this.reader(recs[+b.dataset.rec], () => this.open('pause')));
+    el.innerHTML = open.length ? `<h3>Leads</h3>${open.map(([t, d]) => `<p class="muted"><b style="color:var(--ink)">${t}</b> — ${d}</p>`).join('')}` : '';
   },
   // A conversation: one line at a time; Space, Enter or the button continues
   dialog(n, lines, onDone) {
@@ -849,22 +887,20 @@ const UI = {
     this.open('reader');
   },
   station(st) {
-    const S = G.save, p = G.player, cost = levelCost(S.level), el = this.$('stBody');
-    const attrs = [['vit', 'Vitality', `Max health ${p.maxHp} → ${p.maxHp + 10}`], ['end', 'Endurance', `Max stamina ${p.maxSt} → ${p.maxSt + 8}`], ['str', 'Strength', `Melee damage +${S.lv.str * 6}% → +${S.lv.str * 6 + 6}%`]];
+    const S = G.save, cost = levelCost(S.level), el = this.$('stBody');
     const wb = slot => S.owned.map(w => `<button data-slot="${slot}" data-w="${w}" class="${S.slots[slot] === w ? 'pri' : ''}" ${S.slots[1 - slot] === w ? 'disabled' : ''}>${WEAPONS[w].name}</button>`).join('');
     const others = STATIONS.filter(s => s.id !== st.id && S.stations[s.id]);
     el.innerHTML = `
       <h2>${st.name}</h2>
       <p class="muted">Rested. Health, injectors and ammunition restored. Creatures have returned everywhere except here.</p>
-      <div class="row spread"><span class="big">${S.xp.toLocaleString()} <small>experience</small></span><span class="muted">Level ${S.level} · next level costs ${cost.toLocaleString()}</span></div>
-      <div class="attr">${attrs.map(([k, n, d]) => `<b>${n} <small>${S.lv[k]}</small></b><span class="muted">${d}</span><button data-lv="${k}" ${S.xp < cost ? 'disabled' : ''}>Level up</button>`).join('')}</div>
+      <h3>Stats</h3><div class="row"><span class="muted">Level ${S.level} · ${S.xp.toLocaleString()} experience · Vitality ${S.lv.vit} · Endurance ${S.lv.end} · Strength ${S.lv.str}</span><button id="stStats" class="${S.xp >= cost ? 'pri' : ''}">${S.xp >= cost ? 'Level up' : 'View stats'}</button></div>
       <h3>Skill tree</h3><div class="row"><span class="muted">${Object.keys(S.perks).length ? PERKS.filter(p => S.perks[p.id]).map(p => p.name).join(' · ') : 'Nothing learned yet'}</span><button id="stTree" class="${S.sp ? 'pri' : ''}">${S.sp ? `Spend ${S.sp} skill point${S.sp === 1 ? '' : 's'}` : 'View skill tree'}</button></div>
       <h3>Loadout</h3>
       <div class="slot"><span class="muted">Slot 1</span><div class="row">${wb(0)}</div></div>
       <div class="slot"><span class="muted">Slot 2</span><div class="row">${wb(1)}</div></div>
       ${others.length ? `<h3>Travel</h3><div class="row">${others.map(s => `<button data-go="${s.id}">${s.name}</button>`).join('')}</div>` : ''}
       <div class="row end"><button class="pri" id="stX">Leave station</button></div>`;
-    el.querySelectorAll('[data-lv]').forEach(b => b.onclick = () => { const c = levelCost(S.level); if (S.xp < c) return; S.xp -= c; S.level++; S.lv[b.dataset.lv]++; p.hp = p.maxHp; p.st = p.maxSt; Sfx.play('pickup'); G.persist(); this.station(st); });
+    this.$('stStats').onclick = () => this.stats(st);
     el.querySelectorAll('[data-slot]').forEach(b => b.onclick = () => { S.slots[+b.dataset.slot] = b.dataset.w; G.persist(); this.station(st); });
     el.querySelectorAll('[data-go]').forEach(b => b.onclick = () => { G.travel(STATIONS.find(s => s.id === b.dataset.go)); this.close(); });
     this.$('stX').onclick = () => this.close();
