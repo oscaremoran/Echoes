@@ -112,7 +112,6 @@ const Story = {
     UI.dialog(who, ENDING.confront.concat(ENDING.reply), () => {
       q.deal = 'deal'; G.persist(); Sfx.play('station');
       G.perkPending = Math.min(G.perkPending, .8); // the skill point from the Excavator, once he's done
-      G.toast('The blast door to the east is open — the Verdant lies beyond', 4);
     });
   },
 
