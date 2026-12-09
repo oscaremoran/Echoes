@@ -305,15 +305,11 @@ class Player {
       this.finDone = true;
       const dmg = e.d.boss ? 90 + e.maxHp * .04 : e.d.mini ? 70 + e.maxHp * .08 : Math.max(60, e.maxHp * .45);
       e.takeFinisher(dmg * this.strMul);
-      // finishers feed the pistol
-      const S = G.save, add = Math.min(PISTOL.finisherAmmo, G.ammoMax() - S.ammo);
-      if (add > 0) { S.ammo += add; G.num(this.x, this.y - 36, `+${add} rounds`, '#8ff7ff'); }
       if (G.perk('shatter')) { // the finisher blows outward and cracks everything nearby
         G.waves.push({ owner: 'p', x: e.x, y: e.y, r: e.r, max: e.r + 150, speed: 520, thick: 20, dmg: 22, stg: 10, stgPct: .45, hitSet: new Set([e]), col: '#ffd9a8' });
         G.burst(e.x, e.y, 30, '#ffd9a8', 340, 3, .6); G.shake(14);
       }
       if (G.perk('frenzy')) { this.frenzyT = 5; G.num(this.x, this.y - 50, 'Frenzy', '#ff9a3c'); Sfx.play('ability'); }
-      G.toastOnce('finammo', 'Finishers refill pulse rounds — spend them on interrupting wind-ups.');
       this.res = Math.min(100, this.res + 15); G.hitstop = .14; G.shake(10); Sfx.play('finisher');
     }
     if (this.t >= .75) { this.state = 'free'; this.t = 0; }

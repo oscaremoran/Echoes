@@ -46,8 +46,8 @@ const WEAPONS = {
   }
 };
 
-const PISTOL = { name: 'Pulse Pistol', dmg: 9, stg: 14, speed: 950, life: .6, cd: .26, max: 24, finisherAmmo: 4,
-  chargeT: .6, overCost: 2, overDmg: 26, overStg: 20, overPoise: .5 }; // no magazine: one small pool, refilled by finishers and stations
+const PISTOL = { name: 'Pulse Pistol', dmg: 9, stg: 14, speed: 950, life: .6, cd: .26, max: 24,
+  chargeT: .6, overCost: 2, overDmg: 26, overStg: 20, overPoise: .5 }; // no magazine: one small pool, refilled by caches and stations
 
 // red: true → a big committed attack: its aim locks just before it lands. Every attack shows a red ground zone; get out of it.
 const ENEMY_DEFS = {
@@ -286,8 +286,8 @@ const PICKUPS = [
 
 // Tutorial markings painted on the ground near the crash site
 const SIGNS = [
-  { x: 16, y: 78, t: 'WASD move · Space dodge' },
-  { x: 22, y: 71, t: 'Click to attack · a full combo breaks cracked rock' },
+  { x: 11, y: 77, t: 'WASD move · Space dodge' },
+  { x: 27, y: 70, t: 'Click to attack' },
   { x: 32, y: 68, t: 'Red ground shows where attacks land — dodge out of it, not through it' },
   { x: 68, y: 62, t: 'SERVICE TUNNEL → DEEP BORE' },
   { x: 40, y: 64, t: 'Break poise, then click or F to finish · click right after a dodge to counter · F weapon special · E fire' }

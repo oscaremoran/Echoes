@@ -219,23 +219,47 @@ Object.assign(G, {
     const it = this.nearUse(p); if (it && this.engaged()) return { type: 'blocked', label: 'Not while enemies are hunting you' };
     return it;
   },
-  nearUse(p) { // the station, pickup or terminal in reach, if any
-    if (Story.near(p)) return { type: 'terminal', label: 'Use Relay K-7 terminal' };
-    if (Story.nearVance(p)) return { type: 'vance', label: 'Talk to Vance' };
-    for (const s of STATIONS) if (Math.hypot(p.x - T2P(s.x), p.y - T2P(s.y)) < 56) return { type: 'station', s, label: this.save.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station' };
-    for (const k of PICKUPS) {
-      if (k.kind === 'ammo' || this.save.taken[k.id]) continue;
-      if (Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 42) return { type: 'pickup', k, label: k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : k.kind === 'coil' ? 'Take relay coil' : k.kind === 'drum' ? 'Take pulse ammunition drum' : 'Take medical injector' };
-    }
-    return null;
+  // Everything you can use: x, y is its spot on the ground, reach how close F works, hr how near the cursor must be to hover it
+  usables() {
+    const S = this.save, out = [], V = Story.vance;
+    out.push({ type: 'terminal', label: 'Use Relay K-7 terminal', x: T2P(RELAY.x), y: T2P(RELAY.y), reach: 48, hr: 34 });
+    if (V && S.bossDead && !Story.q().deal) out.push({ type: 'vance', label: 'Talk to Vance', x: V.x, y: V.y, reach: 70, hr: 30 });
+    for (const s of STATIONS) out.push({ type: 'station', s, label: S.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station', x: T2P(s.x), y: T2P(s.y), reach: 56, hr: 40 });
+    for (const k of PICKUPS) if (!S.taken[k.id]) out.push({ type: 'pickup', k, x: T2P(k.x), y: T2P(k.y), reach: k.kind === 'ammo' ? 0 : 42, hr: 28,
+      label: k.kind === 'ammo' ? `Take pulse rounds (+${k.n})` : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : k.kind === 'coil' ? 'Take relay coil' : k.kind === 'drum' ? 'Take pulse ammunition drum' : 'Take medical injector' });
+    return out;
   },
+  nearUse(p) { return this.usables().find(u => u.reach && Math.hypot(p.x - u.x, p.y - u.y) < u.reach) || null; }, // the one F would use
+  hoverUse() { // the usable thing under the cursor, if any (it floats about 12px above its spot)
+    const m = this.mouseW; let best = null, bd = 1e9;
+    for (const u of this.usables()) { const d = Math.hypot(m.x - u.x, m.y - (u.y - 12)); if (d < u.hr && d < bd) { bd = d; best = u; } }
+    return best;
+  },
+  CLICK_REACH: 110, // how close you must be to use something by clicking it
   interact() { // F: use what's here, else the weapon special (finishers are a click)
     const it = this.nearInteract(); if (!it) { this.player.tryAbility(); return; }
+    this.use(it);
+  },
+  use(it) {
     if (it.type === 'blocked') Sfx.play('empty');
     else if (it.type === 'terminal') Story.useTerminal();
     else if (it.type === 'vance') Story.confront();
     else if (it.type === 'station') this.rest(it.s);
+    else if (it.k.kind === 'ammo') this.takeAmmo(it.k);
     else this.takePickup(it.k);
+  },
+  // a click on something usable uses it instead of attacking (unless you're fighting, or a broken enemy wants finishing)
+  clickUse() {
+    const p = this.player, h = this.hover;
+    if (!h || p.state === 'dead' || !Input.peek('light') || this.engaged() || this.finisherTarget()) return;
+    Input.take('light');
+    if (Math.hypot(p.x - h.x, p.y - h.y) <= Math.max(h.reach, this.CLICK_REACH)) this.use(h);
+    else { this.num(h.x, h.y - 34, 'Too far', '#ffd27a'); Sfx.play('empty'); }
+  },
+  takeAmmo(k) {
+    const S = this.save;
+    if (S.ammo >= this.ammoMax()) { this.toast('Pulse rounds full — the cache will keep', 1.6); return; } // don't waste it
+    S.taken[k.id] = true; S.ammo = Math.min(this.ammoMax(), S.ammo + k.n); Sfx.play('pickup'); this.toast(`Pulse rounds +${k.n}`, 1.8); this.persist();
   },
   takePickup(k) {
     const S = this.save;
@@ -313,6 +337,8 @@ Object.assign(G, {
     const p = this.player;
     this.mouseW.x = (Input.mouse.x - this.cw / 2) / this.scale + this.cam.x;
     this.mouseW.y = (Input.mouse.y - this.ch / 2) / this.scale + this.cam.y;
+    this.hover = this.dying ? null : this.hoverUse(); this.cv.style.cursor = this.hover ? 'pointer' : 'crosshair';
+    this.clickUse();
     if (this.dying) { this.deathT += rdt; if (this.deathT > 2.8) this.respawn(); }
     // the skill tree waits until the talking is done
     if (this.perkPending > 0 && !this.dying && !Story.busy()) { this.perkPending -= rdt; if (this.perkPending <= 0) UI.skillTree(); }
@@ -597,14 +623,15 @@ Object.assign(G, {
       g.strokeStyle = on ? `rgba(127,247,228,${.6 + .4 * pulse})` : 'rgba(160,150,140,.6)'; g.lineWidth = 2.5;
       g.beginPath(); g.ellipse(x, y - 34 + Math.sin(t * 2) * 3, 13, 5, 0, 0, TAU); g.stroke();
       if (cur) { g.fillStyle = '#c8fff4'; g.beginPath(); g.arc(x, y - 34 + Math.sin(t * 2) * 3, 3, 0, TAU); g.fill(); }
+      if (this.hover && this.hover.s === s) this.itemGlow(g, x, y + 4, y - 14, '95,242,214', true, 0);
     }
     // pickups: every item floats above its shadow inside a pulsing halo in its own colour, brighter when you're in reach
-    const near = this.nearInteract(), pk = near && near.type === 'pickup' ? near.k : null;
+    const hv = this.hover, pk = hv && hv.type === 'pickup' ? hv.k : null; // only the hovered item lights up
     for (const k of PICKUPS) {
       if (S.taken[k.id]) continue;
       const x = T2P(k.x), gy = T2P(k.y); if (!vis({ x, y: gy })) continue;
       const fl = Math.sin(t * 2.6 + k.x * .7), y = gy - 12 + fl * 3; // hovering 9–15px up
-      this.itemGlow(g, x, gy, y, this.itemCol(k), k === pk || (k.kind === 'ammo' && Math.hypot(p.x - x, p.y - gy) < 60), fl);
+      this.itemGlow(g, x, gy, y, this.itemCol(k), k === pk, fl);
       if (k.kind === 'ammo' || k.kind === 'drum') { g.fillStyle = '#4a525a'; g.fillRect(x - 10, y - 6, 20, 12); g.fillStyle = '#8ff7ff'; g.fillRect(x - 6, y - 2, 12, 4); }
       else if (k.kind === 'weapon') { g.save(); g.translate(x - 16, y); g.rotate(-.5); Player.prototype.drawWeapon(g, WEAPONS[k.w]); g.restore(); }
       else if (k.kind === 'coil') { g.fillStyle = '#4a525a'; g.fillRect(x - 9, y - 7, 18, 14); g.fillStyle = '#c87533'; for (let j = -6; j <= 6; j += 3) g.fillRect(x + j - 1, y - 5, 2, 10); g.fillStyle = '#ffd9a0'; g.fillRect(x - 9, y - 1, 18, 2); }
@@ -622,6 +649,7 @@ Object.assign(G, {
   // shadow on the ground (gy), halo and ring around the item floating at y; hot = in reach
   itemGlow(g, x, gy, y, col, hot, fl) {
     g.fillStyle = 'rgba(0,0,0,.32)'; g.beginPath(); g.ellipse(x, gy + 6, 12 - fl * 2, 4.5 - fl * .8, 0, 0, TAU); g.fill();
+    if (!hot) return; // the halo, beam and ring only show while the cursor is on it
     const pulse = .5 + .5 * Math.sin(this.time * 4 + x);
     g.save(); g.globalCompositeOperation = 'lighter'; // additive, so the glow shows on bright sand as well as in the dark
     const R = hot ? 46 : 36, gr = g.createRadialGradient(x, y, 2, x, y, R);
@@ -719,17 +747,19 @@ const HUD = {
     // interaction prompt
     const it = !Gm.dying && !Story.scene && Gm.nearInteract();
     const fin = !Gm.dying && !Story.scene && Gm.finisherTarget(); // finishers are a click now; say so
-    if (it || fin) { g.textAlign = 'center'; g.font = F(600, 16); const s = fin ? 'Click   Finisher' : `F   ${it.label}`, w = g.measureText(s).width + 28; g.fillStyle = 'rgba(20,14,12,.82)'; g.fillRect(W / 2 - w / 2, H - 150, w, 34); g.fillStyle = '#7ff7e4'; g.fillText(s, W / 2, H - 128); }
+    const hv = !Gm.dying && !Story.scene && !it && !fin && Gm.hover && !Gm.engaged() ? Gm.hover : null;
+    if (it || fin || hv) { g.textAlign = 'center'; g.font = F(600, 16); const s = fin ? 'Click   Finisher' : hv ? `Click   ${hv.label}` : `F or click   ${it.label}`, w = g.measureText(s).width + 28; g.fillStyle = 'rgba(20,14,12,.82)'; g.fillRect(W / 2 - w / 2, H - 150, w, 34); g.fillStyle = '#7ff7e4'; g.fillText(s, W / 2, H - 128); }
     // toasts
     g.textAlign = 'center'; g.font = F(500, 16);
-    Gm.toasts.forEach((t, i) => { const a = Math.min(1, t.t * 4, (t.dur - t.t) * 2); g.globalAlpha = a; const w = Math.min(W - 40, g.measureText(t.msg).width + 30); g.fillStyle = 'rgba(20,14,12,.8)'; g.fillRect(W / 2 - w / 2, 92 + i * 38, w, 30); g.fillStyle = '#efe6d6'; g.fillText(t.msg, W / 2, 112 + i * 38, W - 60); });
+    const ty0 = Gm.banner ? H * .17 + 62 : 92; // notifications sit under the area banner while it shows
+    Gm.toasts.forEach((t, i) => { const a = Math.min(1, t.t * 4, (t.dur - t.t) * 2); g.globalAlpha = a; const w = Math.min(W - 40, g.measureText(t.msg).width + 30); g.fillStyle = 'rgba(20,14,12,.8)'; g.fillRect(W / 2 - w / 2, ty0 + i * 38, w, 30); g.fillStyle = '#efe6d6'; g.fillText(t.msg, W / 2, ty0 + 20 + i * 38, W - 60); });
     g.globalAlpha = 1;
     // region / boss banner
     if (Gm.banner) {
       const b = Gm.banner, a = Math.min(1, b.t * 2, (3.4 - b.t) * 1.5); g.globalAlpha = clamp(a, 0, 1);
-      g.font = F(700, 44); g.fillStyle = '#f3e7d2'; g.fillText(b.title, W / 2, H * .34);
-      g.fillStyle = '#c08a4e'; g.fillRect(W / 2 - 120, H * .34 + 14, 240, 2);
-      g.font = F(500, 17); g.fillStyle = 'rgba(239,230,214,.8)'; g.fillText(b.sub, W / 2, H * .34 + 40); g.globalAlpha = 1;
+      g.font = F(700, 40); g.fillStyle = '#f3e7d2'; g.fillText(b.title, W / 2, H * .17);
+      g.fillStyle = '#c08a4e'; g.fillRect(W / 2 - 120, H * .17 + 14, 240, 2);
+      g.font = F(500, 17); g.fillStyle = 'rgba(239,230,214,.8)'; g.fillText(b.sub, W / 2, H * .17 + 40); g.globalAlpha = 1;
     }
     Story.drawHUD(g, W, H, F);
     // death

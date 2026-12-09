@@ -211,7 +211,7 @@ const Story = {
     // the relay terminal
     const x = T2P(RELAY.x), y = T2P(RELAY.y);
     if (vis({ x, y }, 80)) {
-      G.itemGlow(g, x, y, y - 8, q.relay === 'done' ? '95,242,214' : '255,140,110', !!this.near(G.player), 0);
+      G.itemGlow(g, x, y, y - 8, q.relay === 'done' ? '95,242,214' : '255,140,110', !!(G.hover && G.hover.type === 'terminal'), 0);
       g.fillStyle = '#4a525a'; g.fillRect(x - 13, y - 22, 26, 30); g.fillStyle = '#2b3036'; g.fillRect(x - 10, y - 19, 20, 13);
       const on = q.relay === 'done', blink = Math.sin(t * 6) > 0;
       g.fillStyle = on ? '#5ff2d6' : blink ? '#ff6b5a' : '#5a2a26'; g.fillRect(x - 8, y - 17, 16, 9);
