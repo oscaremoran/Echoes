@@ -81,13 +81,16 @@ Object.assign(G, {
     this.persist();
   },
   // keepRegion: the area you're resting in — its enemies are left exactly as they are (dead stay dead)
+  // Guardians (mini-bosses) wait offstage in pendingMinis until every other enemy in their area is dead (see triggers)
   respawnEnemies(keepRegion) {
-    const old = this.enemies; this.enemies = [];
+    const old = this.enemies; this.enemies = []; this.pendingMinis = [];
     SPAWNS.forEach(([t, x, y], i) => {
-      if (keepRegion && regionAt(x, y) === keepRegion) { const e = old.find(o => o.spawn === i && !o.dead); if (e) this.enemies.push(e); return; }
+      const mini = ENEMY_DEFS[t].mini;
+      if (mini && this.save.minis[t]) return; // mini-bosses stay dead
+      if (keepRegion && regionAt(x, y) === keepRegion) { const e = old.find(o => o.spawn === i && !o.dead); if (e) this.enemies.push(e); else if (mini) this.pendingMinis.push({ t, x, y, i }); return; }
       if (G.safeAt(T2P(x), T2P(y), SAFE_SPAWN)) return;
-      if (ENEMY_DEFS[t].mini && this.save.minis[t]) return; // mini-bosses stay dead
-      const e = new Enemy(t, T2P(x), T2P(y)); e.spawn = i; e.region = (regionAt(x, y) || {}).name; this.enemies.push(e);
+      if (mini) { this.pendingMinis.push({ t, x, y, i }); return; }
+      this.enemies.push(this.makeEnemy(t, x, y, i));
     });
     this.boss = null;
     if (!this.save.bossDead) { this.boss = new Excavator(T2P(130), T2P(64)); this.enemies.push(this.boss); }
@@ -95,6 +98,15 @@ Object.assign(G, {
     if (this.player) this.player.lock = null;
   },
 
+  makeEnemy(t, x, y, i) { const e = new Enemy(t, T2P(x), T2P(y)); e.spawn = i; e.region = (regionAt(x, y) || {}).name; return e; },
+  // the area is clear of everything else: its guardian arrives
+  spawnMini(m) {
+    const e = this.makeEnemy(m.t, m.x, m.y, m.i); this.enemies.push(e); this.pendingMinis = this.pendingMinis.filter(o => o !== m);
+    this.burst(e.x, e.y, 40, e.d.ichor, 320, 4, 1); this.ring(e.x, e.y, 140, '#ffd27a'); this.shake(12); Sfx.play('roar');
+    if (this.player && dist(e, this.player) < 760) e.aggro(); // it comes for you
+    else { this.banner = { t: 0, title: e.d.name + ' has appeared', sub: 'Guardian of ' + e.region }; e.announced = true; }
+    return e;
+  },
   // ── effects
   shake(v) { this.shakeV = Math.max(this.shakeV, v); },
   burst(x, y, n, col, spd, size, life) { for (let i = 0; i < n; i++) { const a = rand(0, TAU), s = rand(.2, 1) * spd; this.parts.push({ x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s, life: life * rand(.6, 1), max: life, col, s: size * rand(.6, 1.3) }); } if (this.parts.length > 700) this.parts.splice(0, this.parts.length - 700); },
@@ -460,10 +472,14 @@ Object.assign(G, {
     if (reg && reg !== this.region) { this.region = reg; if (!this.bossActive) this.banner = { t: 0, title: reg.name, sub: 'The Frontier' }; Story.onRegion(reg.name); }
     this.dark = lerp(this.dark, reg ? reg.dark : 0, .03);
     // area gates: open for good once every enemy from that area is dead
+    for (const m of this.pendingMinis.slice()) { // a guardian arrives once the rest of its area is dead
+      const reg = (regionAt(m.x, m.y) || {}).name;
+      if (!this.enemies.some(e => !e.dead && !e.d.mini && e.region === reg)) this.spawnMini(m);
+    }
     this.gateLeft = {};
     for (const gt of AREA_GATES) {
       if (S.cleared[gt.region]) continue;
-      const left = this.enemies.filter(e => !e.dead && e.region === gt.region).length;
+      const left = this.enemies.filter(e => !e.dead && e.region === gt.region).length + this.pendingMinis.filter(m => (regionAt(m.x, m.y) || {}).name === gt.region).length;
       this.gateLeft[gt.region] = left;
       if (left === 0) {
         S.cleared[gt.region] = true; this.persist(); Sfx.play('station'); this.shake(6);

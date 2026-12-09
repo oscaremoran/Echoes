@@ -124,7 +124,7 @@ function navDir(P, gx, gy) {
 function encounter(name, setup, scope, skill, limit = 240) {
   const sv = freshSave(); setup.save && setup.save(sv);
   G.start(sv); G.once = {}; G.toasts = [];
-  if (setup.solo) G.enemies = G.enemies.filter(e => e.type === setup.solo || e.d.boss); // one guardian on its own
+  if (setup.solo) { const m = G.pendingMinis.find(o => o.t === setup.solo); G.enemies = G.enemies.filter(e => e.d.boss); G.pendingMinis = []; const e = G.makeEnemy(m.t, m.x, m.y, m.i); G.enemies.push(e); } // one guardian on its own
   const P = G.player; setup.place(P);
   G.cam.x = P.x; G.cam.y = P.y;
   for (const e of G.enemies) if (scope(e) && !e.d.boss) { e.state = 'chase'; }
@@ -132,6 +132,7 @@ function encounter(name, setup, scope, skill, limit = 240) {
   const hurt = P.hurt.bind(P); P.hurt = (dmg, src, kb) => { hits++; hurt(dmg, src, kb); };
   while (t < limit) {
     __t += 1 / 60; t += 1 / 60; botStep(bot, scope); G.update(1 / 60);
+    for (const e of G.enemies) if (scope(e) && !e.d.boss && e.state === 'idle') e.state = 'chase'; // a guardian that arrives after the area is cleared comes for the bot
     if (G.dying) return { name, skill, win: false, t, hp: 0, used: inj0 - G.save.inj, hits, bossHp: G.boss && G.boss.hp / G.boss.maxHp };
     if (G.player !== P) return { name, skill, win: false, t, hp: 0, inj: G.save.inj, hits };
     const left = G.enemies.filter(e => !e.dead && scope(e));
