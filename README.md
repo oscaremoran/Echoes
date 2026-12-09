@@ -10,7 +10,7 @@ No build step and no dependencies. Open `index.html` in a browser, or serve the 
 |---|---|
 | WASD | Move |
 | Space | Dodge (a burst of speed — no invulnerability) |
-| Click | Thrust combo (its last hit breaks cracked rock) · on a broken enemy: finisher · during/after a dodge: dodge-strike |
+| Click | Thrust combo · on a broken enemy: finisher · during/after a dodge: dodge-strike |
 | F | Tap: station/pickup, else weapon special · Hold: injector |
 | E | Fire the Pulse Pistol |
 | X | Swap weapon |

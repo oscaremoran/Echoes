@@ -25,8 +25,9 @@ h2{font-size:30px;line-height:1.1;margin:0 0 6px}
 h3{font-size:17px;margin:20px 0 8px;color:var(--dust)}
 .sub{color:var(--dust);font-size:18px;margin:8px 0 16px}
 p{max-width:64ch}
-.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px 18px;margin:16px 0 22px;font-size:15px}
-.keys div{display:flex;gap:10px;align-items:baseline}
+.keys{display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr));gap:12px;margin:16px 0 8px;font-size:18px;line-height:1.4}
+.keys div{display:flex;gap:16px;align-items:center;background:#2a201b;border:1px solid var(--line);border-radius:8px;padding:14px 16px}
+.keys kbd{font-size:18px;padding:4px 10px;flex:0 0 78px;text-align:center}
 kbd{font:600 13px 'Chakra Petch',sans-serif;background:#2e231e;border:1px solid #4d3c33;border-bottom-width:3px;border-radius:4px;padding:1px 8px;color:#f6ead6;white-space:nowrap}
 button{font:600 16px 'Chakra Petch',sans-serif;min-height:44px;padding:8px 18px;border-radius:6px;border:1px solid var(--line);background:#30251f;color:var(--ink);cursor:pointer}
 button:hover:not(:disabled){background:#43342c}
@@ -87,9 +88,7 @@ button:disabled{opacity:.38;cursor:default}
 <div id="start" class="ov show"><div class="panel">
   <h1>Echoes</h1>
   <p class="sub">Region 1 · The Frontier</p>
-  <p>Under Halvorsen Deepworks’ abandoned dig sits the Excavator’s core, worth more than a city. You came to steal it. So did Vance, and he shot you down on the way in. Cross the Dust Flats, Relay Outpost Kestrel and the quarry, and get to the Deep Bore before he does.</p>
-  <div class="keys"></div>
-  <div class="row"><button class="pri" id="bNew">Begin</button><button id="bCont" hidden>Continue</button></div>
+  <div class="row"><button class="pri" id="bNew">Begin</button><button id="bCont" hidden>Continue</button><button id="bCtlS">Controls</button></div>
   <p class="note">Keyboard and mouse. Progress saves in this browser whenever you rest at a Resonance Station.</p>
 </div></div>
 
@@ -101,14 +100,19 @@ button:disabled{opacity:.38;cursor:default}
   <h2>Paused</h2>
   <label class="vol" for="musicVol"><span>Volume · music and effects</span><input type="range" id="musicVol" min="0" max="1" step="0.05" value="0.6"></label>
   <div id="leads"></div>
-  <div class="row end"><button class="pri" id="bResume">Resume</button><button id="bHelp">Help</button><button id="bOpts">Options</button></div>
+  <div class="row end"><button class="pri" id="bResume">Resume</button><button id="bHelp">Help</button><button id="bCtl">Controls</button><button id="bOpts">Options</button></div>
 </div></div>
 
 <div id="help" class="ov"><div class="panel">
   <h2>Help</h2>
   <p class="muted">Red ground shows where an attack will land — dodge out of it; dodging gives no invulnerability. Shockwave rings have gaps: stand in one. Gates open once an area is cleared. Break an enemy’s poise, then click it for a finisher. You can’t use stations or pick things up while an enemy is hunting you.</p>
-  <div class="keys"></div>
   <div class="row end"><button class="pri" id="helpX">Back</button></div>
+</div></div>
+
+<div id="controls" class="ov"><div class="panel" style="max-width:980px">
+  <h2>Controls</h2>
+  <div class="keys"></div>
+  <div class="row end"><button class="pri" id="ctlX">Back</button></div>
 </div></div>
 
 <div id="opts" class="ov"><div class="panel">
@@ -144,5 +148,6 @@ button:disabled{opacity:.38;cursor:default}
 <script src="js/enemies.js"></script>
 <script src="js/game.js"></script>
 <script src="js/story.js"></script>
+<script src="js/intro.js"></script>
 </body>
 </html>

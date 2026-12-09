@@ -76,7 +76,8 @@ Object.assign(G, {
     this.cam.x = this.player.x; this.cam.y = this.player.y; this.hpTrail = this.player.hp;
     this.bossSealed = false; this.bossActive = false; this.dying = false; this.ended = false; this.region = null;
     this.parts = []; this.nums = []; this.rings = []; this.decals = []; this.ghosts = []; this.toasts = [];
-    this.respawnEnemies(); this.running = true; Story.reset();
+    this.respawnEnemies(); this.running = true; Story.reset(); this.fadeIn = 0;
+    if (!save) Intro.start();
     this.persist();
   },
   // keepRegion: the area you're resting in — its enemies are left exactly as they are (dead stay dead)
@@ -295,6 +296,8 @@ Object.assign(G, {
   // ── simulation
   update(rdt) {
     Input.tick();
+    if (Intro.on) { Intro.update(rdt); Music.update(this); return; } // the opening cutscene
+    if (this.fadeIn > 0) this.fadeIn = Math.max(0, this.fadeIn - rdt * .8);
     if (Story.cut) { this.time += rdt; Story.updCut(rdt); Music.update(this); return; } // the tunnel bomb: a short cutscene
     if (Story.scene) { // a last-cam replay: the world holds still and the camera watches the hologram
       this.time += rdt; Story.updScene(rdt); const sc = Story.scene;
@@ -450,6 +453,7 @@ Object.assign(G, {
 
   // ── rendering
   render() {
+    if (Intro.on) { Intro.draw(this.g); return; }
     const c = this.cv, g = this.g, k = this.dpr * this.scale, p = this.player;
     const sh = this.uiOpen || Story.scene ? 0 : this.shakeV, sx = (Math.random() - .5) * sh * 2, sy = (Math.random() - .5) * sh * 2, cx = this.cam.x + sx, cy = this.cam.y + sy;
     g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = '#1c1412'; g.fillRect(0, 0, c.width, c.height);
@@ -510,6 +514,7 @@ Object.assign(G, {
     const vg = g.createRadialGradient(c.width / 2, c.height / 2, Math.min(c.width, c.height) * .35, c.width / 2, c.height / 2, Math.max(c.width, c.height) * .75);
     vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(10,5,4,.55)'); g.fillStyle = vg; g.fillRect(0, 0, c.width, c.height);
     HUD.draw(g);
+    if (this.fadeIn > 0) { g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = `rgba(0,0,0,${this.fadeIn})`; g.fillRect(0, 0, c.width, c.height); } // out of the opening cutscene
   },
   drawSwing(g) {
     const p = this.player, a = p.atk; if (p.state !== 'attack' || !a) return;
@@ -738,7 +743,7 @@ const HUD = {
 
 // ── DOM overlays: start, station, reader, pause, ending
 const UI = {
-  KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed — no invulnerability)'], ['Click', 'Thrust combo (the last hit breaks cracked rock) · on a broken enemy: finisher · during or right after a dodge: dodge-strike'],
+  KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed — no invulnerability)'], ['Click', 'Thrust combo · on a broken enemy: finisher · during or right after a dodge: dodge-strike'],
     ['E', 'Fire Pulse Pistol'], ['F', 'Tap: use a station or pickup, otherwise weapon special · Hold: injector'],
     ['X', 'Swap weapon'], ['Tab', 'Lock on / cycle'], ['M', 'Map'], ['Esc', 'Pause']],
   $(id) { return document.getElementById(id); },
@@ -756,6 +761,8 @@ const UI = {
     const mv = this.$('musicVol'); mv.value = Music.vol; try { const v = parseFloat(localStorage.getItem('echoes-music-vol')); if (!isNaN(v)) mv.value = v; } catch (e) { }
     mv.oninput = () => Music.setVolume(parseFloat(mv.value));
     this.$('bResume').onclick = () => this.close();
+    const ctl = from => { this.ctlFrom = from; this.open('controls'); };
+    this.$('bCtl').onclick = () => ctl('pause'); this.$('bCtlS').onclick = () => ctl('start'); this.$('ctlX').onclick = () => { if (this.ctlFrom === 'start') { this.close(true); this.cur = 'start'; this.$('start').classList.add('show'); G.uiOpen = true; this.$('bCtlS').focus(); } else this.open('pause'); };
     this.$('bHelp').onclick = () => this.open('help'); this.$('helpX').onclick = () => this.open('pause');
     this.$('bOpts').onclick = () => this.open('opts'); this.$('optsX').onclick = () => this.open('pause');
     let armed2 = false;

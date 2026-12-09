@@ -9,11 +9,11 @@ echo 'var TRIALS=12;' > $CFG
 if [ "$1" = "--write" ]; then
   echo 'var OUT=[];' >> $CFG
   OUTF=$(mktemp)
-  $JSC $T/stub.js $J/core.js $J/music.js $J/data.js $J/world.js $J/player.js $J/enemies.js $J/game.js $J/story.js $T/bot.js $CFG $T/run.js $T/emit.js > $OUTF
+  $JSC $T/stub.js $J/core.js $J/music.js $J/data.js $J/world.js $J/player.js $J/enemies.js $J/game.js $J/story.js $J/intro.js $T/bot.js $CFG $T/run.js $T/emit.js > $OUTF
   sed '/^@@BEGIN$/,$d' $OUTF
   sed '1,/^@@BEGIN$/d' $OUTF > $J/difficulty.js
   rm -f $OUTF; echo "wrote $J/difficulty.js"
 else
-  $JSC $T/stub.js $J/core.js $J/music.js $J/data.js $J/world.js $J/player.js $J/enemies.js $J/game.js $J/story.js $T/bot.js $CFG $T/run.js
+  $JSC $T/stub.js $J/core.js $J/music.js $J/data.js $J/world.js $J/player.js $J/enemies.js $J/game.js $J/story.js $J/intro.js $T/bot.js $CFG $T/run.js
 fi
 rm -f $CFG
