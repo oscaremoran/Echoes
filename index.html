@@ -52,17 +52,17 @@ button:disabled{opacity:.38;cursor:default}
 .perk em{font-style:normal;font-size:13px;color:#b5a796;margin-top:auto}
 .perk.own{background:#163a34;border-color:var(--teal)}.perk.own em{color:var(--teal)}
 .perk:disabled{opacity:1}.perk:disabled:not(.own){opacity:.5}
-.stree{display:grid;grid-template-columns:minmax(0,1.9fr) minmax(220px,1fr);gap:20px;align-items:center;margin-top:8px}
+.stree{display:grid;grid-template-columns:minmax(0,2fr) minmax(240px,1fr);gap:20px;align-items:center;margin-top:8px}
 @media(max-width:720px){.stree{grid-template-columns:1fr}}
 .hexmap{width:100%;height:auto;display:block;overflow:visible}
 .hexmap .lk{stroke:rgba(239,230,214,.14);stroke-width:5}.hexmap .lk.on{stroke:var(--c);stroke-opacity:.75}
-.hexmap .bl{font:700 15px 'Chakra Petch',sans-serif;letter-spacing:.14em;text-anchor:middle}
+.hexmap .bl{font:700 18px 'Chakra Petch',sans-serif;letter-spacing:.14em}
 .hexmap .hub polygon{fill:#2e231e;stroke:var(--dust);stroke-width:2}
-.hexmap .hub text{text-anchor:middle;fill:var(--ink)}.hexmap .hub .n{font:700 26px 'Chakra Petch',sans-serif}.hexmap .hub .s{font:600 10px 'Chakra Petch',sans-serif;letter-spacing:.12em;fill:#b5a796}
+.hexmap .hub text{text-anchor:middle;fill:var(--ink)}.hexmap .hub .n{font:700 36px 'Chakra Petch',sans-serif}.hexmap .hub .s{font:600 10px 'Chakra Petch',sans-serif;letter-spacing:.12em;fill:#b5a796}
 .hx{cursor:pointer;outline:none}
 .hx polygon{fill:#241b17;stroke:rgba(239,230,214,.22);stroke-width:2;transition:fill .15s}
 .hx .in{fill:none;stroke:none}
-.hx text{font:600 13px 'Chakra Petch',sans-serif;text-anchor:middle;fill:#8c8072;pointer-events:none}
+.hx text{font:600 17px 'Chakra Petch',sans-serif;text-anchor:middle;fill:#8c8072;pointer-events:none}
 .hx.open polygon{stroke:var(--c)}.hx.open text{fill:var(--ink)}.hx.open .in{stroke:var(--c);stroke-opacity:.35;animation:hp 1.6s ease-in-out infinite}
 .hx.own polygon{fill:var(--c);stroke:var(--c)}.hx.own .in{stroke:#1c1412;stroke-opacity:.35;fill:none}.hx.own text{fill:#1c1412}
 .hx:hover polygon:first-child{fill:#3b2d26}.hx.own:hover polygon:first-child{fill:var(--c)}
@@ -123,7 +123,7 @@ button:disabled{opacity:.38;cursor:default}
   <div class="row end"><button class="pri" id="optsX">Back</button></div>
 </div></div>
 
-<div id="perk" class="ov"><div class="panel" id="perkBody" style="max-width:920px"></div></div>
+<div id="perk" class="ov"><div class="panel" id="perkBody" style="max-width:1100px"></div></div>
 
 <div id="talk" class="ov"><div class="panel">
   <h2 id="tkT"></h2><p class="sub" id="tkR" style="margin-top:0"></p>

@@ -232,7 +232,7 @@ class Player {
     if (a.aoe || a.pierce) return null;
     const fx = Math.cos(this.face), fy = Math.sin(this.face); let best = null, bd = 1e9;
     for (const e of G.enemies) {
-      if (e.dead || e.dormant) continue;
+      if (e.dead || e.dormant || !World.los(this.x, this.y, e.x, e.y)) continue; // never aim at something behind a wall
       const dx = e.x - this.x, dy = e.y - this.y, along = dx * fx + dy * fy, side = Math.abs(dx * fy - dy * fx);
       if (along > 0 && along < a.reach + e.r + 60 && side <= a.width / 2 + e.r && along < bd) { bd = along; best = e; }
     }

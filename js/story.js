@@ -236,7 +236,7 @@ const Story = {
       g.save(); g.globalAlpha = clamp(Rn.a, 0, 1); this.drawHuman(g, Rn.x, Rn.y, Rn.face, Rn.walk, this.VANCE_PAL);
       g.font = '600 12px "Chakra Petch",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#ffb26b'; g.fillText('Vance', Rn.x, Rn.y - 22);
       const C = this.cut;
-      if (C && C.t > 1.8) { const k = clamp((C.t - 1.8) * 3, 0, 1), j = Math.sin(G.time * 30) * 1.5; g.globalAlpha *= k; g.font = '700 18px "Chakra Petch",sans-serif'; g.fillStyle = '#ffd27a'; g.fillText(TUNNEL.laugh, Rn.x + j, Rn.y - 40 - (C.t - 1.8) * 6); }
+      if ((C && C.t > 1.8) || Rn.leaving) { const k = C ? clamp((C.t - 1.8) * 3, 0, 1) : 1, j = Math.sin(G.time * 30) * 1.5, b = Math.sin(G.time * 9) * 3; g.globalAlpha *= k; g.font = '700 18px "Chakra Petch",sans-serif'; g.fillStyle = '#ffd27a'; g.fillText(TUNNEL.laugh, Rn.x + j, Rn.y - 44 + b); } // he keeps laughing as he walks off
       g.restore();
     }
     // Vance: pinned under rocks until the Excavator falls, then on his feet

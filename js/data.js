@@ -184,7 +184,7 @@ const SPAWNS = [
 // ENDING: the confrontation in the Deep Bore and the final choice.
 const RADIO = {
   open: ['Morning, claim-jumper. That was a warning shot. It just happened to hit you.', 'The core’s mine. Walk home.'],
-  flats: ['Still walking? Coast’s four hundred klicks that way. You’re going the wrong way, by the way.'],
+  flats: ['Still walking? Coast’s four hundred klicks that way. You’re going the wrong way, by the way.', 'Why don’t you just take the service tunnel to the east? It’s much faster and safer.'],
   mother: ['You killed the Mother? Pike was trying to do that for, oh… four seconds. Good kid. Terrible listener.'],
   hammer: ['That’s a Deepworks breaker hammer. Weighs more than you do. Swing it at anything wearing armour.'],
   kestrel: ['You found my camp. Don’t touch the coffee. Actually, drink the coffee. It’s terrible.'],
@@ -252,7 +252,7 @@ const RELAY_TEXT = {
   idle: ['RELAY K-7 · UPLINK ACTIVE.']
 };
 // The service tunnel: Vance waits past the bomb, blows it, and gloats
-const TUNNEL = { vance: [95, 64], laugh: 'Ha! Ha ha ha!', line: ['Too slow, claim-jumper. You’ll have to take the long way!', '[He’s still laughing as he walks off. You’re going to make him eat that line.]'] };
+const TUNNEL = { vance: [95, 64], laugh: 'Ha! Ha ha ha!', line: ['Too slow, claim-jumper. You’ll have to take the long way!'] };
 // Vance is pinned under the rocks at the Deep Bore's north-west edge (tiles)
 const VANCE_SPOT = { x: 121, y: 57 };
 // The ending: the confrontation after the Excavator falls (he talks you into splitting it) and the end screen

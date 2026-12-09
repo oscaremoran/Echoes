@@ -119,7 +119,11 @@ Object.assign(G, {
   toastOnce(key, msg) { if (this.once[key]) return; this.once[key] = true; this.toast(msg, 3.6); },
   addXp(n) { this.save.xp += n; },
   // an enemy is hunting you: while this holds you can't use things, and nothing story-related starts
-  engaged() { const p = this.player; return this.bossActive || this.enemies.some(e => !e.dead && !e.dormant && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 900); },
+  engaged() { // only enemies near you that share your area or can see you count; one stuck behind a wall elsewhere doesn't
+    const p = this.player; if (this.bossActive) return true;
+    const reg = (regionAt(Math.floor(p.x / TILE), Math.floor(p.y / TILE)) || {}).name;
+    return this.enemies.some(e => !e.dead && !e.dormant && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 700 && (e.region === reg || World.los(p.x, p.y, e.x, e.y)));
+  },
   // ── the HUD builds up: each part appears (with a tip) the first time it matters. Saved in save.hud.
   TIP_T: 6,
   hudReveal(key, text) { const S = this.save; (S.hud || (S.hud = {}))[key] = true; this.tipQ = (this.tipQ || []).concat([{ key, text, t: 0 }]); this.persist(); },
@@ -241,8 +245,7 @@ Object.assign(G, {
   // ── interaction
   nearInteract() {
     const p = this.player;
-    const it = this.nearUse(p); if (it && this.engaged()) return { type: 'blocked', label: 'Not while enemies are hunting you' };
-    return it;
+    return this.engaged() ? null : this.nearUse(p); // mid-fight, F is your weapon special even next to a station
   },
   // Everything you can use: x, y is its spot on the ground, reach how close F works, hr how near the cursor must be to hover it
   usables() {
@@ -266,8 +269,7 @@ Object.assign(G, {
     this.use(it);
   },
   use(it) {
-    if (it.type === 'blocked') Sfx.play('empty');
-    else if (it.type === 'terminal') Story.useTerminal();
+    if (it.type === 'terminal') Story.useTerminal();
     else if (it.type === 'vance') Story.confront();
     else if (it.type === 'station') this.rest(it.s);
     else if (it.k.kind === 'ammo') this.takeAmmo(it.k);
@@ -788,7 +790,8 @@ const HUD = {
     const it = !Gm.dying && !Story.scene && Gm.nearInteract();
     const fin = !Gm.dying && !Story.scene && Gm.finisherTarget(); // finishers are a click now; say so
     const hv = !Gm.dying && !Story.scene && !it && !fin && Gm.hover && !Gm.engaged() ? Gm.hover : null;
-    if (it || fin || hv) { g.textAlign = 'center'; g.font = F(600, 16); const s = fin ? 'Click   Finisher' : hv ? `Click   ${hv.label}` : `F or click   ${it.label}`, w = g.measureText(s).width + 28; g.fillStyle = 'rgba(20,14,12,.82)'; g.fillRect(W / 2 - w / 2, H - 150, w, 34); g.fillStyle = '#7ff7e4'; g.fillText(s, W / 2, H - 128); }
+    const blk = !Gm.dying && !Story.scene && !it && !fin && !hv && Gm.engaged() && Gm.nearUse(p); // next to something you can't use mid-fight
+    if (it || fin || hv || blk) { g.textAlign = 'center'; g.font = F(600, 16); const s = fin ? 'Click   Finisher' : hv ? `Click   ${hv.label}` : blk ? 'Not while enemies are hunting you' : `F or click   ${it.label}`, w = g.measureText(s).width + 28; g.fillStyle = 'rgba(20,14,12,.82)'; g.fillRect(W / 2 - w / 2, H - 150, w, 34); g.fillStyle = '#7ff7e4'; g.fillText(s, W / 2, H - 128); }
     // toasts
     g.textAlign = 'center'; g.font = F(500, 16);
     const ty0 = Gm.banner ? H * .17 + 62 : 92; // notifications sit under the area banner while it shows
@@ -864,9 +867,10 @@ const UI = {
   // back: a station to return to when done.
   BRANCH_COL: { blade: '#ffb26b', motion: '#7ff7e4', pistol: '#9fc2ff' },
   skillTree(back) {
-    const S = G.save, el = this.$('perkBody'), sp = S.sp || 0, cx = 320, cy = 250, step = 80, R = 37;
-    const ang = { blade: -150, motion: -30, pistol: 90 };
-    const pos = P => { const a = ang[P.branch] * Math.PI / 180; return [cx + Math.cos(a) * step * P.tier, cy + Math.sin(a) * step * P.tier]; };
+    // a honeycomb: one row per branch, tier 1 on the left; alternate rows sit half a hex over
+    const S = G.save, el = this.$('perkBody'), sp = S.sp || 0, R = 59, DX = 112, DY = 98, X0 = 205, Y0 = 70;
+    const row = { blade: 0, motion: 1, pistol: 2 };
+    const pos = P => { const r = row[P.branch]; return [X0 + (P.tier - 1) * DX + (r % 2) * DX / 2, Y0 + r * DY]; };
     const hex = (x, y, r) => Array.from({ length: 6 }, (_, i) => { const a = Math.PI / 6 + i * Math.PI / 3; return `${(x + Math.cos(a) * r).toFixed(1)},${(y + Math.sin(a) * r).toFixed(1)}`; }).join(' ');
     const state = P => S.perks[P.id] ? 'own' : G.canTakePerk(P) ? 'open' : 'locked';
     if (!this.treeSel || !PERKS.some(p => p.id === this.treeSel)) this.treeSel = (PERKS.find(p => state(p) === 'open') || PERKS[0]).id;
@@ -874,24 +878,22 @@ const UI = {
     let lines = '', nodes = '', labels = '';
     for (const B of BRANCHES) {
       const ps = PERKS.filter(p => p.branch === B.id).sort((a, b) => a.tier - b.tier), col = this.BRANCH_COL[B.id];
-      let [px, py] = [cx, cy];
-      for (const P of ps) { const [x, y] = pos(P); lines += `<line x1="${px}" y1="${py}" x2="${x}" y2="${y}" class="lk ${S.perks[P.id] ? 'on' : ''}" style="--c:${col}"/>`; [px, py] = [x, y]; }
-      const a = ang[B.id] * Math.PI / 180, lx = cx + Math.cos(a) * step * 4.72, ly = cy + Math.sin(a) * step * 4.72 + 4; // the branch name past its last node
-      labels += `<text x="${lx}" y="${ly}" class="bl" fill="${col}">${B.name.toUpperCase()}</text>`;
+      for (let i = 1; i < ps.length; i++) { const [ax, ay] = pos(ps[i - 1]), [bx, by] = pos(ps[i]); lines += `<line x1="${ax}" y1="${ay}" x2="${bx}" y2="${by}" class="lk ${S.perks[ps[i].id] ? 'on' : ''}" style="--c:${col}"/>`; }
+      const [fx, fy] = pos(ps[0]); labels += `<text x="${fx - R - 14}" y="${fy + 6}" class="bl" fill="${col}" text-anchor="end">${B.name.toUpperCase()}</text>`; // the branch name before its first node
       for (const P of ps) {
         const [x, y] = pos(P), st = state(P), sel = P.id === this.treeSel, w = words(P.name);
         nodes += `<g class="hx ${st}${sel ? ' sel' : ''}" data-perk="${P.id}" tabindex="0" role="button" aria-label="${P.name}, ${st === 'own' ? 'learned' : st === 'open' ? 'can learn' : 'locked'}" style="--c:${col}">
           <polygon points="${hex(x, y, R)}"/><polygon class="in" points="${hex(x, y, R - 6)}"/>
-          ${w.map((t, i) => `<text x="${x}" y="${y + 4 + (i - (w.length - 1) / 2) * 14}"${t.length > 10 ? ' style="font-size:11px"' : ''}>${t}</text>`).join('')}</g>`;
+          ${w.map((t, i) => `<text x="${x}" y="${y + 4 + (i - (w.length - 1) / 2) * 19}"${t.length > 10 ? ' style="font-size:15px"' : ''}>${t}</text>`).join('')}</g>`;
       }
     }
-    const hub = `<g class="hub"><polygon points="${hex(cx, cy, 46)}"/><text x="${cx}" y="${cy - 2}" class="n">${sp}</text><text x="${cx}" y="${cy + 16}" class="s">POINT${sp === 1 ? '' : 'S'}</text></g>`;
     const P = PERKS.find(p => p.id === this.treeSel), B = BRANCHES.find(b => b.id === P.branch), st = state(P), r = perkReq(P);
     const why = st === 'own' ? 'Learned' : r && !S.perks[r.id] ? `Learn ${r.name} first` : !sp ? 'Needs a skill point — beat a guardian or the Excavator' : '';
     el.innerHTML = `<h2>Skill tree</h2>
-      <p class="muted">Each guardian and the Excavator grant one skill point. Each branch is learned from the hub outward.</p>
+      <p class="muted">Each guardian and the Excavator grant one skill point. Each branch is learned from left to right.</p>
+      <p class="big">${sp} <small>skill point${sp === 1 ? '' : 's'} to spend</small></p>
       <div class="stree">
-        <svg viewBox="-10 -6 660 640" class="hexmap" role="group" aria-label="Skill tree">${lines}${hub}${labels}${nodes}</svg>
+        <svg viewBox="0 0 ${X0 + 3 * DX + DX / 2 + R + 10} ${Y0 + 2 * DY + R + 10}" class="hexmap" role="group" aria-label="Skill tree">${lines}${labels}${nodes}</svg>
         <div class="sdet" style="--c:${this.BRANCH_COL[P.branch]}">
           <p class="br">${B.name} · tier ${P.tier}</p><h3>${P.name}</h3><p>${P.desc}</p>
           ${st === 'open' ? `<button class="pri" id="sLearn">Learn · 1 point</button>` : `<p class="muted">${why}</p>`}
