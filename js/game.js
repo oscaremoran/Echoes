@@ -712,16 +712,18 @@ const HUD = {
     g.setTransform(Gm.dpr * u, 0, 0, Gm.dpr * u, 0, 0);
     const F = (w, s) => `${w} ${s}px "Chakra Petch",sans-serif`;
     // vitals
-    const bar = (x, y, w, h, f, col, back) => { g.fillStyle = 'rgba(12,8,7,.7)'; g.fillRect(x - 2, y - 2, w + 4, h + 4); if (back) { g.fillStyle = back[1]; g.fillRect(x, y, w * back[0], h); } g.fillStyle = col; g.fillRect(x, y, w * clamp(f, 0, 1), h); };
-    const hw = p.maxHp * 2.4, sw = p.maxSt * 2.4;
-    bar(24, 22, hw, 12, p.hp / p.maxHp, '#d9483b', [Gm.hpTrail / p.maxHp, '#f3e2c8']);
-    bar(24, 42, sw, 7, p.st / p.maxSt, p.exhaust > 0 ? '#7d6a4a' : '#e8d48a');
-    const ab = p.weapon.ability, abc = p.abCost(); bar(24, 56, 160, 5, p.res / 100, '#5ff2d6');
-    g.fillStyle = '#5ff2d6'; g.fillRect(24 + 160 * abc / 100, 54, 1.5, 9);
-    g.font = F(600, 12); g.textAlign = 'left'; g.fillStyle = p.res >= abc ? '#7ff7e4' : 'rgba(239,230,214,.6)';
-    g.fillText(`F  ${ab.name}`, 192, 63);
-    Story.leads().slice(0, 2).forEach(([t, d], i) => { g.textAlign = 'left'; g.font = F(700, 13); g.fillStyle = '#ffd27a'; g.fillText(t, 24, 100 + i * 34); g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.75)'; g.fillText(d, 24, 116 + i * 34); });
-    if (p.frenzyT > 0) { g.fillStyle = '#ff9a3c'; g.font = F(700, 13); g.fillText(`Frenzy ${p.frenzyT.toFixed(1)}s`, 24, 80); }
+    const bar = (x, y, w, h, f, col, back) => { g.fillStyle = 'rgba(12,8,7,.7)'; g.fillRect(x - 2, y - 2, w + 4, h + 4); if (back) { g.fillStyle = back[1]; g.fillRect(x, y, w * back[0], h); } g.fillStyle = col; g.fillRect(x, y, w * clamp(f, 0, 1), h);
+      g.strokeStyle = 'rgba(255,255,255,.9)'; g.lineWidth = 1.5; g.strokeRect(x - 2.75, y - 2.75, w + 5.5, h + 5.5); }; // a white outline on every bar
+    // three labelled bars, all the same height; health and stamina grow as you level them, Resonance is the base width
+    const BX = 112, BH = 12, hw = p.maxHp * 2.4, sw = p.maxSt * 2.4, rw = 240, label = (t, y) => { g.font = F(700, 13); g.textAlign = 'left'; g.fillStyle = 'rgba(239,230,214,.85)'; g.fillText(t, 24, y + 11); };
+    label('HP', 22); bar(BX, 22, hw, BH, p.hp / p.maxHp, '#d9483b', [Gm.hpTrail / p.maxHp, '#f3e2c8']);
+    label('Stamina', 44); bar(BX, 44, sw, BH, p.st / p.maxSt, p.exhaust > 0 ? '#7d6a4a' : '#e8d48a');
+    const ab = p.weapon.ability, abc = p.abCost(); label('Resonance', 66); bar(BX, 66, rw, BH, p.res / 100, '#5ff2d6');
+    g.fillStyle = '#fff'; g.fillRect(BX + rw * abc / 100 - .75, 63, 1.5, BH + 6); // the special's cost
+    g.font = F(600, 13); g.textAlign = 'left'; g.fillStyle = p.res >= abc ? '#7ff7e4' : 'rgba(239,230,214,.6)';
+    g.fillText(`F  ${ab.name}`, BX + rw + 14, 77);
+    Story.leads().slice(0, 2).forEach(([t, d], i) => { g.textAlign = 'left'; g.font = F(700, 13); g.fillStyle = '#ffd27a'; g.fillText(t, 24, 124 + i * 34); g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.75)'; g.fillText(d, 24, 140 + i * 34); });
+    if (p.frenzyT > 0) { g.fillStyle = '#ff9a3c'; g.font = F(700, 13); g.fillText(`Frenzy ${p.frenzyT.toFixed(1)}s`, 24, 102); }
     // injectors and firearm, bottom left
     const by = H - 28;
     for (let i = 0; i < S.maxInj; i++) { const x = 26 + i * 16; g.fillStyle = 'rgba(12,8,7,.7)'; g.fillRect(x - 2, by - 26, 12, 28); g.fillStyle = i < S.inj ? '#5ff2d6' : '#3a3330'; g.fillRect(x, by - 24, 8, 24); }
