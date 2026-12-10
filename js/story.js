@@ -46,7 +46,7 @@ const Story = {
   onRespawn() { this.transient = {}; },
   onPickup(k) {
     const q = this.q();
-    if (k.kind === 'coil') { q.coils = (q.coils || 0) + 1; if (!q.relay) q.relay = 'active'; G.toast(`Relay coil ${q.coils} of 3 — Kestrel’s relay terminal needs these`, 3.5); }
+    if (k.kind === 'coil') { q.coils = (q.coils || 0) + 1; G.toast(q.relay ? `Relay coil ${q.coils} of 3 — Kestrel’s relay terminal needs these` : 'Relay coil', 3); } // the quest itself starts at the terminal
     if (k.kind === 'weapon' && k.w === 'hammer') this.radio('hammer');
   },
 
