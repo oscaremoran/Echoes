@@ -46,6 +46,7 @@ class Player {
         if (this.actions()) break;
         let sp = PLAYER.speed; // no sprint: base movement is fast
         if (this.slowT > 0) sp *= .6;
+        if (World.mudAt(this.x, this.y)) sp *= .85;
         tv = { x: mx * sp, y: my * sp };
         this.face = turnTo(this.face, this.aim, dt * 20);
         break;
@@ -55,7 +56,7 @@ class Player {
         if (this.t >= PLAYER.dodgeRecovery) { this.state = 'free'; this.t = 0; } else if (this.t > .03) this.actions('drec');
         break;
       case 'dodge': {
-        const D = PLAYER.dodgeTime, k = Math.min(1, this.t / D), sp = lerp(820, 220, Math.sqrt(k));
+        const D = PLAYER.dodgeTime, k = Math.min(1, this.t / D), sp = lerp(820, 220, Math.sqrt(k)) * (World.mudAt(this.x, this.y) ? .6 : 1); // mud: shorter dodges
         this.vx = Math.cos(this.dodgeDir) * sp; this.vy = Math.sin(this.dodgeDir) * sp;
         if (Math.random() < .5) G.ghost(this);
         // click during the second half of a dodge: dodge-strike (a counter if something just missed you)
@@ -192,8 +193,9 @@ class Player {
     else for (const f of [.45, .8, 1.05]) pts.push([this.x + Math.cos(this.face) * a.reach * f, this.y + Math.sin(this.face) * a.reach * f]);
     for (const [px, py] of pts) {
       const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE);
-      if (World.get(tx, ty) !== 2) continue;
+      const tv = World.get(tx, ty); if (tv !== 2 && tv !== 7) continue;
       if (comboEnd) G.breakWall(tx, ty);
+      else if (tv === 7) { Sfx.play('hit'); G.burst(px, py, 5, '#5f8f4a', 120, 2, .3); G.toastOnce('bramble', `Brambles. Land a full ${W.light.length}-hit combo to cut through.`); }
       else { Sfx.play('armor'); G.burst(px, py, 5, '#d9b48a', 120, 2, .3); G.toastOnce('crack', `This rock is cracked. Land a full ${W.light.length}-hit combo on it to break it.`); }
       break;
     }
@@ -316,7 +318,7 @@ class Player {
   }
 
   hurt(dmg, src, kb) {
-    this.hp -= dmg; this.flash = .15;
+    this.hp -= dmg; this.flash = .15; this.regenT = 0;
     G.num(this.x, this.y - 22, Math.round(dmg), '#ff6b5a'); Sfx.play('hurt'); G.shake(6); G.hitstop = Math.max(G.hitstop, .06);
     G.burst(this.x, this.y, 8, '#ff6b5a', 180, 2, .4);
     if (this.hp <= 0) { this.hp = 0; this.state = 'dead'; this.t = 0; G.onDeath(); return; }
@@ -392,7 +394,9 @@ class Player {
       }
     } else {
       armTo(0, 8 + ext * len); g.translate(ext, 0); g.scale(len, 1 + (1 - Math.min(1, len)) * .6); // foreshortened when lifted overhead
-      g.fillStyle = '#5b4a40'; g.fillRect(6, -2, 42, 4);
+      g.fillStyle = '#231a16'; g.fillRect(5, -3, 37, 6); // the haft: dark outline, light wood, so it reads on any ground
+      g.fillStyle = '#b48c62'; g.fillRect(6, -2, 36, 4); g.fillStyle = 'rgba(255,235,200,.45)'; g.fillRect(6, -2, 36, 1.2);
+      g.fillStyle = '#231a16'; g.fillRect(39, -13, 16, 26);
       g.fillStyle = '#8b8f96'; g.fillRect(40, -12, 14, 24);
       g.fillStyle = '#d8842f'; g.fillRect(44, -12, 4, 24);
       g.fillStyle = 'rgba(255,207,158,.9)'; g.fillRect(52, -10, 3, 20);

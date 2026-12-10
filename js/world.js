@@ -1,20 +1,26 @@
 'use strict';
-// ── The Frontier map: tile grid, collision, line of sight, cached terrain rendering
-// Tile values: 0 rock · 1 floor · 2 cracked rock (breakable) · 3 boss fog gate · 4 structure wall · 5 blast door
-const FLOOR_PAL = { 1: [196, 160, 112], 2: [178, 128, 80], 3: [84, 92, 100], 4: [132, 100, 76], 5: [70, 57, 50], 6: [86, 62, 54], 7: [96, 80, 68] };
+// ── The world map: tile grid, collision, line of sight, cached terrain rendering.
+// One continuous map: the Frontier (x < VERDANT_X) and, east past the Deep Bore's blast door, the Verdant.
+// Tile values: 0 rock (forest in the Verdant) · 1 floor · 2 cracked rock (breakable) · 3 boss fog gate · 4 structure wall · 5 blast door · 6 area gate · 7 bramble (breakable)
+// Floor types (f): 1-7 Frontier · 8 moss · 9 mud (shorter dodges) · 10 Thornwell deck · 11 gorge sand · 12 canopy loam · 13 glade grass
+const FLOOR_PAL = { 1: [196, 160, 112], 2: [178, 128, 80], 3: [84, 92, 100], 4: [132, 100, 76], 5: [70, 57, 50], 6: [86, 62, 54], 7: [96, 80, 68],
+  8: [88, 116, 70], 9: [84, 64, 46], 10: [96, 104, 96], 11: [160, 146, 100], 12: [58, 80, 56], 13: [100, 134, 84] };
+const VERDANT_X = 149;
 
 const World = {
-  W: 150, H: 92, CH: 16,
+  W: 290, H: 92, CH: 16,
+  verdant(tx) { return tx >= VERDANT_X; },
+  mudAt(px, py) { const tx = Math.floor(px / TILE), ty = Math.floor(py / TILE); return this.get(tx, ty) === 1 && this.f[ty * this.W + tx] === 9; },
   get(x, y) { if (x < 0 || y < 0 || x >= this.W || y >= this.H) return 0; return this.t[y * this.W + x]; },
   isFloorV(v) { return v === 1 || v === 3 || v === 5 || v === 6; },
-  wallV(v) { return v === 0 || v === 2 || v === 4; },
-  solidAt(x, y) { const v = this.get(x, y); return v === 0 || v === 2 || v === 4 || (v === 3 && G.bossSealed) || (v === 5 && !G.save.bossDead) || (v === 6 && !(G.save.cleared || {})[AREA_GATES[this.gid[y * this.W + x]].region]); },
+  wallV(v) { return v === 0 || v === 2 || v === 4 || v === 7; },
+  solidAt(x, y) { const v = this.get(x, y); return v === 0 || v === 2 || v === 4 || v === 7 || (v === 3 && G.bossSealed) || (v === 5 && !G.save.bossDead) || (v === 6 && !(G.save.cleared || {})[AREA_GATES[this.gid[y * this.W + x]].region]); },
   solidPx(x, y) { return this.solidAt(Math.floor(x / TILE), Math.floor(y / TILE)); },
 
   build(broken) {
     const W = this.W, H = this.H;
     this.t = new Uint8Array(W * H); this.f = new Uint8Array(W * H);
-    this.decor = []; this.lamps = []; this.chunks = new Map(); this.breakables = []; this.gate = []; this.exit = [];
+    this.decor = []; this.trees = []; this.lamps = []; this.chunks = new Map(); this.breakables = []; this.gate = []; this.exit = [];
     const set = (x, y, v, ft) => { if (x < 1 || y < 1 || x > W - 2 || y > H - 2) return; const i = y * W + x; this.t[i] = v; if (ft) this.f[i] = ft; };
     const circ = (cx, cy, r, ft, amp = 1.8) => {
       for (let y = Math.floor(cy - r - 2); y <= cy + r + 2; y++) for (let x = Math.floor(cx - r - 2); x <= cx + r + 2; x++) {
@@ -30,14 +36,15 @@ const World = {
         for (let s = 0; s <= L; s += .5) { const k = s / L; circ(a[0] + (b[0] - a[0]) * k, a[1] + (b[1] - a[1]) * k, w / 2, ft, .8); }
       }
     };
-    const crack = (id, cx, cy, r) => {
+    const crack = (id, cx, cy, r, v = 2) => { // v 2: cracked rock · v 7: bramble
       if (broken[id]) return;
       const tiles = [];
       for (let y = Math.floor(cy - r - 1); y <= cy + r + 1; y++) for (let x = Math.floor(cx - r - 1); x <= cx + r + 1; x++) {
-        const i = y * W + x; if (Math.hypot(x + .5 - cx, y + .5 - cy) < r && this.t[i] === 1) { this.t[i] = 2; tiles.push(i); }
+        const i = y * W + x; if (Math.hypot(x + .5 - cx, y + .5 - cy) < r && this.t[i] === 1) { this.t[i] = v; tiles.push(i); }
       }
-      this.breakables.push({ id, tiles });
+      this.breakables.push({ id, tiles, v });
     };
+    const pool = (cx, cy, r) => { for (let y = Math.floor(cy - r - 2); y <= cy + r + 2; y++) for (let x = Math.floor(cx - r - 2); x <= cx + r + 2; x++) { const i = y * W + x; if (this.t[i] === 1 && Math.hypot(x + .5 - cx, y + .5 - cy) < r + (vnoise(x * .6, y * .6) - .5) * 1.6) this.f[i] = 9; } };
 
     // Crash Site
     circ(16, 74, 9, 1); circ(22, 79, 6, 1); circ(11, 80, 5, 1);
@@ -69,6 +76,7 @@ const World = {
     circ(130, 64, 12, 6, 1.2);
     for (const a of [.85, 2.25, 4.0, 5.4]) { const tx = Math.round(130 + Math.cos(a) * 9), ty = Math.round(64 + Math.sin(a) * 9); rect(tx - 1, ty - 1, tx, ty, 4); }
     path([[141, 64], [148, 64]], 3.4, 6);
+    this.buildVerdant(circ, rock, rect, path, crack, pool);
 
     crack('hollow', 35.5, 48.5, 2.4);
     crack('nook', 118, 17.2, 2.1);
@@ -97,7 +105,50 @@ const World = {
       else if (ft === 5) { if (r < .06) D('pebble'); else if (r < .09) D('crystal'); }
       else if (ft === 7) { if (r < .08) D('crystal'); else if (r < .12) D('pebble'); }
       else if (ft === 6) { if (r < .05) D('debris'); }
+      else if (ft === 8 || ft === 11) { if (r < .06) D('fern'); else if (r < .085) D('pebble'); else if (r < .095) D('bloom'); else if (ft === 8 && r < .1) D('glowcap'); }
+      else if (ft === 12) { if (r < .07) D('fern'); else if (r < .1) D('root'); else if (r < .14) D('glowcap'); else if (r < .126) D('bloom'); }
+      else if (ft === 13) { if (r < .09) D('bloom'); else if (r < .13) D('fern'); }
+      else if (ft === 10) { if (r < .03) D('bolt'); else if (r < .05) D('root'); else if (r < .056) D('bloom'); }
     }
+  },
+  // ── The Verdant: down the Gorge, through Camp Thornwell, across the Canopy Floor to the Glade
+  buildVerdant(circ, rock, rect, path, crack, pool) {
+    const W = this.W;
+    const tree = (cx, cy, r) => { rock(cx, cy, r); this.trees.push({ x: cx * TILE, y: cy * TILE, r: (r + .6) * TILE, s: hash2(cx * 3, cy * 7) }); }; // a solid trunk under a round crown
+    const moss = (cx, cy, r) => { for (let y = Math.floor(cy - r - 2); y <= cy + r + 2; y++) for (let x = Math.floor(cx - r - 2); x <= cx + r + 2; x++) { const i = y * W + x; if (this.t[i] === 1 && Math.hypot(x + .5 - cx, y + .5 - cy) < r + (vnoise(x * .5, y * .5) - .5) * 2.2) this.f[i] = 8; } };
+    // The Gorge: the plateau's edge drops into the green, sand giving way to moss
+    path([[148, 64], [154, 65], [160, 70]], 4.5, 11);
+    circ(158, 68, 4.5, 11);
+    path([[160, 70], [168, 74], [176, 74], [184, 70], [189, 63], [190, 55], [190, 48]], 5, 8);
+    circ(169, 74, 6.5, 8); circ(183, 69, 7, 8); circ(190, 57, 4.5, 8);
+    tree(168, 72.5, 1.3); tree(185, 67, 1.2); tree(179, 73, .9);
+    pool(172, 76, 2.4); pool(186, 72, 2);
+    path([[179, 75], [183, 80], [188, 83]], 2.8, 8); circ(190, 84, 3, 8); // a nook behind brambles
+    crack('gorgeNook', 181.2, 77.6, 1.9, 7);
+    // Camp Thornwell: Halvorsen's research camp, overrun
+    rect(178, 18, 222, 46, 1, 10);
+    rect(180, 20, 186, 26, 4); rect(181, 21, 185, 25, 1, 10); rect(183, 26, 183, 26, 1, 10); // barracks, door south
+    rect(198, 20, 208, 26, 4); rect(199, 21, 207, 25, 1, 10); rect(203, 26, 204, 26, 1, 10); // lab, door south
+    rect(212, 36, 218, 42, 4); rect(213, 37, 217, 41, 1, 10); rect(212, 39, 212, 39, 1, 10); // Hale's command post, door west
+    for (const x of [192, 194, 196]) rect(x, 32, x, 33, 4); // the last barricade: crates and plating
+    rect(200, 34, 201, 35, 4); rect(205, 31, 206, 31, 4);
+    for (const [x, y] of [[180, 44], [221, 19], [178, 31]]) tree(x, y, 1.4); // the forest pushing in at the edges
+    pool(210, 30, 1.6);
+    for (const [x, y, r] of [[180, 34, 4], [190, 45, 3.5], [207, 30, 3], [220, 22, 3.5], [196, 24, 2.5], [216, 45, 2.6], [186, 21, 2]]) moss(x, y, r); // the forest growing over the deck
+    // through the treeline into the canopy
+    path([[222, 31], [230, 31]], 5, 12);
+    // The Canopy Floor: dark, the trunks as wide as houses
+    circ(238, 30, 10, 12); circ(254, 22, 10, 12); circ(252, 42, 11, 12); circ(268, 34, 8, 12); circ(231, 12, 4, 12); // a hidden hollow, north-west
+    path([[238, 30], [254, 22], [268, 34], [252, 42], [238, 30]], 5, 12);
+    for (const [x, y, r] of [[244, 26, 2.2], [250, 34, 2.6], [258, 28, 1.8], [246, 44, 2], [262, 40, 1.6], [236, 22, 1.4], [256, 16, 1.5], [270, 30, 1.3]]) tree(x, y, r);
+    pool(246, 37, 2.4); pool(262, 24, 2); pool(240, 34, 1.6);
+    path([[233, 22], [232, 13]], 2.6, 12); crack('canopyNook', 232.6, 18, 1.9, 7); // brambles seal the way to the hollow
+    // down to the Glade, where the Gardener waits
+    path([[256, 50], [258, 58], [262, 64]], 4.5, 13);
+    circ(264, 75, 12, 13, 1.2);
+    for (const a of [.6, 2.0, 3.6, 5.2]) { const tx = Math.round(264 + Math.cos(a) * 8.5), ty = Math.round(75 + Math.sin(a) * 8.5); tree(tx + .5, ty + .5, 1.1); }
+    // light: Thornwell's floodlights
+    for (const [x, y] of [[188, 30], [210, 44], [196, 19], [219, 28], [186, 40]]) this.lamps.push({ x: x * TILE, y: y * TILE });
   },
   TUNNEL_BOMB: { x: 89, y: 64 },
   rubble(rock) { const B = this.TUNNEL_BOMB; rock(B.x + .5, B.y + .5, 2.6); },
@@ -169,6 +220,7 @@ const World = {
     }
     const L = x0 * TILE - 30, T = y0 * TILE - 30;
     for (const d of this.decor) if (d.x > L && d.x < L + S + 60 && d.y > T && d.y < T + S + 60) { g.save(); g.translate(d.x - x0 * TILE, d.y - y0 * TILE); this.drawDecor(g, d); g.restore(); }
+    for (const tr of this.trees) if (tr.x + tr.r > x0 * TILE && tr.x - tr.r < x0 * TILE + S && tr.y + tr.r > y0 * TILE && tr.y - tr.r < y0 * TILE + S) { g.save(); g.translate(tr.x - x0 * TILE, tr.y - y0 * TILE); this.drawCrown(g, tr); g.restore(); }
     return c;
   },
   drawFloor(g, tx, ty, px, py) {
@@ -181,6 +233,13 @@ const World = {
       if (ty % 2 === 0) g.fillRect(px, py, TILE, 1.5);
       g.fillStyle = 'rgba(255,255,255,.08)'; if (tx % 3 === 0 && ty % 2 === 0) { g.fillRect(px + 4, py + 4, 2, 2); g.fillRect(px + 26, py + 4, 2, 2); }
       if (h < .12) { g.fillStyle = 'rgba(214,132,47,.35)'; g.fillRect(px, py + 13, TILE, 6); }
+    } else if (ft === 9) { // mud: wet and dark, with puddles catching the light
+      g.fillStyle = 'rgba(20,12,8,.22)'; g.fillRect(px + hash2(tx * 3, ty) * 24, py + hash2(tx, ty * 3) * 24, 7, 4);
+      if (h < .5) { g.fillStyle = 'rgba(60,44,34,.9)'; g.beginPath(); g.ellipse(px + 6 + h * 36, py + 8 + h * 30, 7 + h * 6, 3.5, 0, 0, TAU); g.fill(); g.fillStyle = 'rgba(210,200,180,.22)'; g.beginPath(); g.ellipse(px + 4 + h * 36, py + 7 + h * 30, 4, 1.2, 0, 0, TAU); g.fill(); }
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) if (this.f[(ty + dy) * this.W + tx + dx] !== 9) { g.fillStyle = 'rgba(70,96,56,.35)'; g.fillRect(px + (dx > 0 ? TILE - 4 : 0), py + (dy > 0 ? TILE - 4 : 0), dx ? 4 : TILE, dy ? 4 : TILE); } // grassy rim
+    } else if (ft === 10) { // Thornwell's deck plates, moss in the seams
+      g.fillStyle = 'rgba(0,0,0,.2)'; if (tx % 3 === 0) g.fillRect(px, py, 1.5, TILE); if (ty % 2 === 0) g.fillRect(px, py, TILE, 1.5);
+      if (h < .25) { g.fillStyle = 'rgba(90,140,70,.4)'; g.fillRect(px, py + (h * 100 % TILE), TILE, 2); }
     } else if (ft === 6) {
       g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1;
       for (let k = 4; k < TILE; k += 8) { g.beginPath(); g.moveTo(px + k, py); g.lineTo(px + k, py + TILE); g.stroke(); }
@@ -199,6 +258,8 @@ const World = {
     if (this.wallV(rt)) { g.fillStyle = 'rgba(10,5,4,.12)'; g.fillRect(px + TILE - 5, py, 5, TILE); }
   },
   drawWall(g, tx, ty, px, py, v) {
+    if (v === 7) return this.drawBramble(g, tx, ty, px, py);
+    if (v === 0 && this.verdant(tx)) return this.drawForest(g, tx, ty, px, py);
     const metal = v === 4, cracked = v === 2, below = this.get(tx, ty + 1), face = this.isFloorV(below);
     let deep = true;
     for (let dy = -1; dy <= 1 && deep; dy++) for (let dx = -1; dx <= 1; dx++) if (this.isFloorV(this.get(tx + dx, ty + dy))) { deep = false; break; }
@@ -225,6 +286,44 @@ const World = {
       g.strokeStyle = 'rgba(255,230,200,.25)'; g.lineWidth = 1; g.beginPath(); g.moveTo(px + 15, py + 16); g.lineTo(px + 27, py + 13 + h * 6); g.stroke();
     }
   },
+  // the Verdant's walls are forest: dark canopy, leaf clusters at the edges, trunks where it meets the ground
+  drawForest(g, tx, ty, px, py) {
+    const below = this.get(tx, ty + 1), face = this.isFloorV(below), h = hash2(tx, ty), n = (vnoise(tx / 4, ty / 4) - .5) * 12;
+    let deep = true;
+    for (let dy = -1; dy <= 1 && deep; dy++) for (let dx = -1; dx <= 1; dx++) if (this.isFloorV(this.get(tx + dx, ty + dy))) { deep = false; break; }
+    g.fillStyle = deep ? rgb(14 + n * .4, 26 + n * .6, 20 + n * .4) : rgb(24 + n, 44 + n, 30 + n); g.fillRect(px, py, TILE, TILE);
+    if (!deep) for (let k = 0; k < 4; k++) { // leaf clusters
+      const a = hash2(tx * 5 + k, ty * 3 - k), b = hash2(tx * 3 - k, ty * 7 + k);
+      g.fillStyle = k % 2 ? 'rgba(70,120,70,.45)' : 'rgba(20,40,26,.6)'; g.beginPath(); g.arc(px + a * TILE, py + b * TILE, 6 + a * 6, 0, TAU); g.fill();
+    }
+    if (face) {
+      const fh = 18, fy = py + TILE - fh;
+      g.fillStyle = rgb(62 + n, 46 + n, 36 + n); g.fillRect(px, fy, TILE, fh); // bark
+      g.fillStyle = 'rgba(0,0,0,.25)'; for (let k = 3 + h * 6; k < TILE; k += 7) g.fillRect(px + k, fy + 2, 1.5, fh - 2);
+      g.fillStyle = 'rgba(110,160,90,.55)'; g.fillRect(px, fy, TILE, 3); // moss lip
+      g.fillStyle = 'rgba(40,70,40,.8)'; for (let k = 0; k < 3; k++) { const a = hash2(tx + k * 9, ty); g.beginPath(); g.arc(px + a * TILE, fy, 4 + a * 3, 0, TAU); g.fill(); }
+    }
+  },
+  drawCrown(g, tr) { // a tree seen from above: shadow, layered leaf clumps, light on the upper left
+    const R = tr.r, s = tr.s;
+    g.fillStyle = 'rgba(6,14,8,.35)'; g.beginPath(); g.ellipse(R * .12, R * .2, R, R * .92, 0, 0, TAU); g.fill();
+    for (let k = 0; k < 9; k++) { const a = k / 9 * TAU + s * 6, d = R * (.45 + .1 * Math.sin(k * 2.3 + s)), rr = R * (.42 + .08 * Math.cos(k * 1.7)); g.fillStyle = k % 2 ? '#24452c' : '#2c5234'; g.beginPath(); g.arc(Math.cos(a) * d, Math.sin(a) * d, rr, 0, TAU); g.fill(); }
+    g.fillStyle = '#356140'; g.beginPath(); g.arc(-R * .1, -R * .12, R * .55, 0, TAU); g.fill();
+    for (let k = 0; k < 6; k++) { const a = -2.4 + k * .35 + s, d = R * (.3 + .25 * ((k * 37 % 10) / 10)); g.fillStyle = 'rgba(120,170,100,.28)'; g.beginPath(); g.arc(Math.cos(a) * d - R * .1, Math.sin(a) * d - R * .12, R * .16, 0, TAU); g.fill(); }
+    g.strokeStyle = 'rgba(10,22,12,.5)'; g.lineWidth = 2; g.beginPath(); g.arc(0, 0, R * .98, 0, TAU); g.stroke();
+  },
+  drawBramble(g, tx, ty, px, py) {
+    const h = hash2(tx, ty), face = this.isFloorV(this.get(tx, ty + 1));
+    g.fillStyle = 'rgba(30,46,26,1)'; g.fillRect(px, py, TILE, TILE);
+    g.strokeStyle = '#4a3a24'; g.lineWidth = 2.2; g.beginPath();
+    for (let k = 0; k < 5; k++) { const a = hash2(tx * 7 + k, ty * 5 - k), b = hash2(tx * 3 - k, ty * 11 + k); g.moveTo(px + a * TILE, py + TILE); g.quadraticCurveTo(px + b * TILE, py + TILE / 2, px + (a + b) / 2 * TILE, py + 2); }
+    g.stroke();
+    g.strokeStyle = '#7a5a34'; g.lineWidth = 1.2; g.beginPath(); // thorns
+    for (let k = 0; k < 8; k++) { const x = px + hash2(tx + k, ty * 2) * TILE, y = py + hash2(tx * 2, ty + k) * TILE, a = h * 6 + k; g.moveTo(x, y); g.lineTo(x + Math.cos(a) * 4, y + Math.sin(a) * 4); }
+    g.stroke();
+    g.fillStyle = 'rgba(90,140,70,.55)'; for (let k = 0; k < 3; k++) { g.beginPath(); g.arc(px + hash2(tx * 9 + k, ty) * TILE, py + hash2(tx, ty * 9 + k) * TILE, 3, 0, TAU); g.fill(); }
+    if (face) { g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(px, py + TILE - 4, TILE, 4); }
+  },
   drawDecor(g, d) {
     const s = d.s;
     switch (d.k) {
@@ -237,6 +336,13 @@ const World = {
         break; }
       case 'oil': g.fillStyle = 'rgba(15,12,14,.35)'; g.beginPath(); g.ellipse(0, 0, 8 + s * 8, 5 + s * 4, s * 3, 0, TAU); g.fill(); break;
       case 'bolt': g.fillStyle = '#7a8590'; g.fillRect(-3, -3, 6, 6); g.fillStyle = '#3a4048'; g.fillRect(-1, -1, 2, 2); break;
+      case 'fern': g.strokeStyle = s > .5 ? '#5f8f4a' : '#4c7a3c'; g.lineWidth = 1.6; g.beginPath(); for (let k = 0; k < 5; k++) { const a = -Math.PI / 2 + (k - 2) * .45 + s * .2, L = 8 + s * 5; g.moveTo(0, 2); g.quadraticCurveTo(Math.cos(a) * L * .5, Math.sin(a) * L * .5 - 2, Math.cos(a) * L, Math.sin(a) * L + 2); } g.stroke(); break;
+      case 'root': g.strokeStyle = 'rgba(70,52,36,.8)'; g.lineWidth = 3; g.beginPath(); g.moveTo(-12, -2 + s * 4); g.quadraticCurveTo(-2, -6, 4, 0); g.quadraticCurveTo(9, 4, 14, 1 - s * 3); g.stroke(); break;
+      case 'bloom': for (let k = 0; k < 3; k++) { const x = (hash2(k, s * 99) - .5) * 10, y = (hash2(s * 77, k) - .5) * 8; g.fillStyle = 'rgba(240,236,224,.9)'; g.beginPath(); g.arc(x, y, 1.8, 0, TAU); g.fill(); g.fillStyle = '#e8c860'; g.fillRect(x - .5, y - .5, 1, 1); } break;
+      case 'glowcap': {
+        const gr = g.createRadialGradient(0, -2, 0, 0, -2, 16); gr.addColorStop(0, 'rgba(150,120,255,.35)'); gr.addColorStop(1, 'rgba(150,120,255,0)'); g.fillStyle = gr; g.fillRect(-16, -18, 32, 32);
+        for (let k = 0; k < 3; k++) { const x = (k - 1) * 4 + s * 2, hh = 4 + k % 2 * 3; g.fillStyle = '#d8d0c0'; g.fillRect(x - .7, -hh, 1.4, hh); g.fillStyle = k === 1 ? '#c8b0ff' : '#9a7ff0'; g.beginPath(); g.ellipse(x, -hh, 3, 1.8, 0, Math.PI, TAU); g.fill(); }
+        break; }
       case 'debris': g.fillStyle = '#6e5246'; g.beginPath(); g.moveTo(-6, -2); g.lineTo(5 + s * 4, -4); g.lineTo(3, 4); g.fill(); g.fillStyle = 'rgba(255,200,150,.2)'; g.fillRect(-4, -3, 6, 1.5); break;
     }
   }

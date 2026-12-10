@@ -10,7 +10,8 @@ const PLAYER = {
   // dodging is a burst of movement with NO invulnerability: get out of the red zone, don't roll through it.
   // Dodges chained within chainWindow cost more each time, and stamina waits longer to refill after one.
   dodgeCost: 18, dodgeTime: .32, dodgeRecovery: .16, dodgeDelay: .5, chainWindow: .9, chainMul: .6,
-  healAmount: 35, healTime: .35, injectors: 3, hurtStun: .2, vigorHp: 15 // each Vigor graft found on the map
+  healAmount: 35, healTime: .35, injectors: 3, hurtStun: .2, vigorHp: 15, // each Vigor graft found on the map
+  regen: 3, regenDelay: 3 // HP/s you slowly heal while no enemy is left in your area, starting this long after your last hit
 };
 
 const WEAPONS = {
@@ -166,7 +167,9 @@ const AREA_GATES = [
 const STATIONS = [
   { id: 'crash', name: 'Crash Site', x: 19, y: 72 },
   { id: 'kestrel', name: 'Relay Outpost Kestrel', x: 58, y: 31 },
-  { id: 'shaft', name: 'Excavation Shaft', x: 108, y: 54 }
+  { id: 'shaft', name: 'Excavation Shaft', x: 108, y: 54 },
+  { id: 'gorge', name: 'The Gorge', x: 157, y: 67 },
+  { id: 'thornwell', name: 'Camp Thornwell', x: 188, y: 38 }
 ];
 
 const SPAWNS = [
@@ -300,5 +303,12 @@ const REGIONS = [
   { name: 'Open-Cut Quarry', x0: 84, y0: 4, x1: 126, y1: 41, dark: .12 },
   { name: 'Service Tunnel', x0: 75, y0: 60, x1: 96, y1: 68, dark: .35 },
   { name: 'The Deep Bore', x0: 117, y0: 48, x1: 150, y1: 82, dark: .5 },
-  { name: 'Excavation Shaft', x0: 96, y0: 41, x1: 117, y1: 72, dark: .62 }
+  { name: 'Excavation Shaft', x0: 96, y0: 41, x1: 117, y1: 72, dark: .62 },
+  // ── the Verdant (east of the Deep Bore's blast door)
+  { name: 'The Gorge', x0: 149, y0: 48, x1: 198, y1: 90, dark: .08, realm: 'The Verdant' },
+  { name: 'Camp Thornwell', x0: 172, y0: 10, x1: 226, y1: 48, dark: .2, realm: 'The Verdant' },
+  { name: 'The Canopy Floor', x0: 226, y0: 4, x1: 284, y1: 58, dark: .58, realm: 'The Verdant' },
+  { name: 'The Glade', x0: 244, y0: 58, x1: 284, y1: 90, dark: .3, realm: 'The Verdant' }
 ];
+// each realm's slice of the one world map (the area map shows the realm you're in)
+const REALMS = [{ name: 'The Frontier', x0: 0, x1: 150 }, { name: 'The Verdant', x0: 146, x1: 290 }];

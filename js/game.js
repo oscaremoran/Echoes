@@ -52,16 +52,16 @@ Object.assign(G, {
     } catch (e) { }
     return null;
   },
-  persist() { try { this.save.seen = this.packSeen(); localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch (e) { } },
+  persist() { try { this.save.seen = this.packSeen(); this.save.seenW = World.W; localStorage.setItem(SAVE_KEY, JSON.stringify(this.save)); } catch (e) { } },
   // ── explored map: one bit per tile, revealed around you as you walk, kept in the save
   packSeen() {
     if (!this.seen || typeof btoa === 'undefined') return this.save.seen || '';
     const b = new Uint8Array(Math.ceil(this.seen.length / 8)); for (let i = 0; i < this.seen.length; i++) if (this.seen[i]) b[i >> 3] |= 1 << (i & 7);
     let s = ''; for (let i = 0; i < b.length; i++) s += String.fromCharCode(b[i]); return btoa(s);
   },
-  unpackSeen(str) {
-    const n = World.W * World.H, out = new Uint8Array(n);
-    try { if (str && typeof atob !== 'undefined') { const s = atob(str); for (let i = 0; i < n; i++) if (s.charCodeAt(i >> 3) & (1 << (i & 7))) out[i] = 1; } } catch (e) { }
+  unpackSeen(str, oldW = World.W) { // oldW: the map width the save was written with (saves from before the Verdant: 150)
+    const W = World.W, n = W * World.H, out = new Uint8Array(n), m = oldW * World.H;
+    try { if (str && typeof atob !== 'undefined') { const s = atob(str); for (let i = 0; i < m; i++) if (s.charCodeAt(i >> 3) & (1 << (i & 7))) { const x = i % oldW, y = (i / oldW) | 0; if (x < W) out[y * W + x] = 1; } } } catch (e) { }
     return out;
   },
   reveal(px, py, r = 10) {
@@ -71,7 +71,7 @@ Object.assign(G, {
   wipe() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { } },
   start(save) {
     this.save = save || freshSave();
-    World.build(this.save.broken); this.seen = this.unpackSeen(this.save.seen); this.revealT = 0;
+    World.build(this.save.broken); this.seen = this.unpackSeen(this.save.seen, this.save.seenW || 150); this.revealT = 0;
     const st = STATIONS.find(s => s.id === this.save.station) || STATIONS[0];
     this.player = new Player(T2P(st.x), T2P(st.y) + 40);
     this.cam.x = this.player.x; this.cam.y = this.player.y; this.hpTrail = this.player.hp;
@@ -123,6 +123,17 @@ Object.assign(G, {
     const p = this.player; if (this.bossActive) return true;
     const reg = (regionAt(Math.floor(p.x / TILE), Math.floor(p.y / TILE)) || {}).name;
     return this.enemies.some(e => !e.dead && !e.dormant && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 700 && (e.region === reg || World.los(p.x, p.y, e.x, e.y)));
+  },
+  // out of danger, you slowly heal: no living enemy (or waiting guardian) in your area, nothing hunting you, and not hit lately
+  areaClear() {
+    const p = this.player, reg = (regionAt(Math.floor(p.x / TILE), Math.floor(p.y / TILE)) || {}).name;
+    if (!reg) return true;
+    return !this.enemies.some(e => !e.dead && !e.d.boss && e.region === reg) && !this.pendingMinis.some(m => (regionAt(m.x, m.y) || {}).name === reg);
+  },
+  regen(dt) {
+    const p = this.player; p.regenT = (p.regenT || 0) + dt;
+    if (p.state === 'dead' || this.dying || p.hp >= p.maxHp || p.regenT < PLAYER.regenDelay || this.engaged() || !this.areaClear()) return;
+    p.hp = Math.min(p.maxHp, p.hp + PLAYER.regen * dt);
   },
   // ── the HUD builds up: each part appears (with a tip) the first time it matters. Saved in save.hud.
   TIP_T: 6,
@@ -222,8 +233,9 @@ Object.assign(G, {
     const b = World.breakAt(tx, ty); if (!b) return;
     this.save.broken[b.id] = true; this.persist();
     Sfx.play('break'); this.shake(10);
-    for (const i of b.tiles) { const x = T2P(i % World.W), y = T2P(Math.floor(i / World.W)); this.burst(x, y, 8, '#8a6a50', 220, 4, .8); }
-    this.toast('The rock gives way — a hidden passage', 2.6);
+    const br = b.v === 7;
+    for (const i of b.tiles) { const x = T2P(i % World.W), y = T2P(Math.floor(i / World.W)); this.burst(x, y, 8, br ? '#5f8f4a' : '#8a6a50', 220, 4, .8); }
+    this.toast(br ? 'You hack through the brambles' : 'The rock gives way — a hidden passage', 2.6);
   },
 
   canTakePerk(P) { const S = this.save, r = perkReq(P); return !S.perks[P.id] && S.sp > 0 && (!r || !!S.perks[r.id]); },
@@ -374,7 +386,7 @@ Object.assign(G, {
     // the skill tree waits until the talking is done
     if (this.perkPending > 0 && !this.dying && !Story.busy()) { this.perkPending -= rdt; if (this.perkPending <= 0) UI.skillTree(); }
     if (dt > 0) {
-      p.update(dt);
+      p.update(dt); this.regen(dt);
       for (const e of this.enemies) if (e.d.boss || e.state !== 'idle' || (Math.abs(e.x - p.x) < 1200 && Math.abs(e.y - p.y) < 900)) e.update(dt);
       this.enemies = this.enemies.filter(e => !e.dead || e.d.boss || e.deadT < 1.3);
       this.separate();
@@ -488,7 +500,7 @@ Object.assign(G, {
       S.taken[k.id] = true; S.ammo = Math.min(this.ammoMax(), S.ammo + k.n); Sfx.play('pickup'); this.toast(`Pulse rounds +${k.n}`, 1.8); this.persist(); }
     // regions
     const tx = p.x / TILE, ty = p.y / TILE, reg = REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1);
-    if (reg && reg !== this.region) { this.region = reg; if (!this.bossActive) this.banner = { t: 0, title: reg.name, sub: 'The Frontier' }; Story.onRegion(reg.name); }
+    if (reg && reg !== this.region) { this.region = reg; if (!this.bossActive) this.banner = { t: 0, title: reg.name, sub: reg.realm || 'The Frontier' }; Story.onRegion(reg.name); }
     this.dark = lerp(this.dark, reg ? reg.dark : 0, .03);
     // area gates: open for good once every enemy from that area is dead
     for (const m of this.pendingMinis.slice()) { // a guardian arrives once the rest of its area is dead
@@ -511,8 +523,8 @@ Object.assign(G, {
     }
     // boss arena
     if (this.boss && !this.bossActive && !S.bossDead && tx > 118.5 && Math.hypot(tx - 130, ty - 64) < 11) this.startBoss();
-    // onward
-    if (S.bossDead && tx > 146.5 && !this.ended) { this.ended = true; UI.end(); }
+    // mud: a one-time hint
+    if (World.mudAt(p.x, p.y)) this.toastOnce('mud', 'Mud — your dodges are shorter here');
   },
 
   // ── rendering
@@ -716,7 +728,7 @@ Object.assign(G, {
     for (const l of World.lamps) light(l.x, l.y, 200, .9);
     for (const s of STATIONS) if (this.save.stations[s.id]) light(T2P(s.x), T2P(s.y), 200, .9);
     for (const pr of this.projs) light(pr.x, pr.y, 70, .7);
-    for (const d of World.decor) if (d.k === 'crystal' && Math.abs(d.x - cx) < 900 && Math.abs(d.y - cy) < 700) light(d.x, d.y, 60, .5);
+    for (const d of World.decor) if ((d.k === 'crystal' || d.k === 'glowcap') && Math.abs(d.x - cx) < 900 && Math.abs(d.y - cy) < 700) light(d.x, d.y, 60, .5);
     if (this.boss && !this.boss.dead && !this.boss.dormant) light(this.boss.x, this.boss.y, 200, .7);
     if (this.save.drop) light(this.save.drop.x, this.save.drop.y, 90, .8);
     for (const it of PICKUPS) if (!this.save.taken[it.id]) light(T2P(it.x), T2P(it.y) - 10, 70, .75);
@@ -928,17 +940,20 @@ const UI = {
   },
   // Area map: what you've explored, stations, guardians, items and where your experience fell
   map() {
-    const S = G.save, cv = this.$('mapC'), Wt = World.W, Ht = World.H, k = Math.max(3, Math.floor(Math.min((innerWidth - 120) / Wt, (innerHeight - 260) / Ht)));
+    const S = G.save, cv = this.$('mapC'), pr = REALMS.find(R => R.name === ((G.region && G.region.realm) || 'The Frontier')) || REALMS[0];
+    const X0 = pr.x0, Wt = pr.x1 - pr.x0, Ht = World.H, k = Math.max(3, Math.floor(Math.min((innerWidth - 120) / Wt, (innerHeight - 260) / Ht)));
     const dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = Wt * k * dpr; cv.height = Ht * k * dpr; cv.style.width = Wt * k + 'px'; cv.style.height = Ht * k + 'px';
     const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#140e0d'; g.fillRect(0, 0, Wt * k, Ht * k);
-    const seen = (x, y) => x >= 0 && y >= 0 && x < Wt && y < Ht && G.seen[y * Wt + x];
-    for (let y = 0; y < Ht; y++) for (let x = 0; x < Wt; x++) {
+    const seen = (x, y) => x >= X0 && y >= 0 && x < X0 + Wt && y < Ht && G.seen[y * World.W + x];
+    g.save(); g.translate(-X0 * k, 0); // world tiles → this realm's map
+    for (let y = 0; y < Ht; y++) for (let x = X0; x < X0 + Wt; x++) {
       if (!seen(x, y)) continue;
-      const v = World.get(x, y), i = y * Wt + x;
+      const v = World.get(x, y), i = y * World.W + x;
       if (v === 6 && !S.cleared[AREA_GATES[World.gid[i]].region]) g.fillStyle = '#d9782f';
       else if (v === 5 && !S.bossDead) g.fillStyle = '#8a929a';
       else if (World.isFloorV(v)) { const P = FLOOR_PAL[World.f[i] || 2]; g.fillStyle = rgb(P[0] * .8, P[1] * .8, P[2] * .8); }
       else if (v === 2) g.fillStyle = '#7a5638';
+      else if (v === 7) g.fillStyle = '#4a6a34';
       else if (v === 4) g.fillStyle = '#3d454d';
       else continue;
       g.fillRect(x * k, y * k, k + .5, k + .5);
@@ -960,6 +975,7 @@ const UI = {
     if (S.drop) dot(S.drop.x / TILE - .5, S.drop.y / TILE - .5, '#c8fff4', 6, `${S.drop.amt} XP`, '#7ff7e4');
     const p = G.player, px = p.x / TILE * k, py = p.y / TILE * k;
     g.save(); g.translate(px, py); g.rotate(p.face); g.fillStyle = '#fff'; g.strokeStyle = '#140e0d'; g.lineWidth = 2; g.beginPath(); g.moveTo(9, 0); g.lineTo(-6, -6); g.lineTo(-3, 0); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke(); g.restore();
+    g.restore();
     this.open('map');
   },
   fillLeads() {

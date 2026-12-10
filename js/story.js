@@ -61,7 +61,7 @@ const Story = {
     UI.dialog(RELAY, screens, () => { G.persist(); if (after) after(); });
   },
   revealAll() { // the restored uplink syncs the old survey: the whole map
-    const W = World.W; for (let i = 0; i < G.seen.length; i++) { const v = World.t[i]; if (v !== 0 || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => World.isFloorV(World.t[i + dx + dy * W]))) G.seen[i] = 1; }
+    const W = World.W; for (let i = 0; i < G.seen.length; i++) { if (i % W >= VERDANT_X) continue; const v = World.t[i]; if (v !== 0 || [[1, 0], [-1, 0], [0, 1], [0, -1]].some(([dx, dy]) => World.isFloorV(World.t[i + dx + dy * W]))) G.seen[i] = 1; }
     G.persist(); G.toast('Survey map synced — your map is complete (M)', 3.5); Sfx.play('station');
   },
 

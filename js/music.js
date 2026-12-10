@@ -10,6 +10,8 @@ const Music = {
     quarry: { root: 40, bpm: 104, prog: [[0, 3, 7], [5, 9, 12], [10, 14, 17], [3, 7, 10]], wave: 'triangle', cut: 1200, swing: .1 },
     dark: { root: 45, bpm: 96, prog: [[0, 3, 7], [8, 12, 15], [3, 7, 10], [10, 14, 17]], wave: 'sine', cut: 900, swing: .06, drip: true },
     boss: { root: 48, bpm: 140, prog: [[0, 3, 7], [1, 5, 8], [0, 3, 7], [8, 12, 15]], wave: 'sawtooth', cut: 1400, swing: 0, boss: true },
+    verdant: { root: 52, bpm: 116, prog: [[0, 4, 7], [2, 6, 9], [7, 11, 14], [4, 7, 11]], wave: 'triangle', cut: 1800, swing: .1, bell: true },
+    canopy: { root: 47, bpm: 100, prog: [[0, 4, 7], [2, 6, 9], [9, 12, 16], [7, 11, 14]], wave: 'sine', cut: 1100, swing: .08, drip: true },
     calm: { root: 55, bpm: 108, prog: [[0, 4, 7], [9, 12, 16], [5, 9, 12], [7, 11, 14]], wave: 'triangle', cut: 1600, swing: .08 }
   },
   ARP: [0, 1, 2, 1, 0, 2, 1, 2],
@@ -96,6 +98,8 @@ const Music = {
     if (G.bossActive) mood = 'boss';
     else if (G.save && G.save.bossDead && (r === 'The Deep Bore' || r === 'Excavation Shaft')) mood = 'calm';
     else if (r === 'Relay Outpost Kestrel') mood = 'outpost';
+    else if (r === 'The Canopy Floor' || r === 'The Glade') mood = 'canopy';
+    else if (G.region && G.region.realm === 'The Verdant') mood = 'verdant';
     else if (r === 'Open-Cut Quarry') mood = 'quarry';
     else if (r === 'Collapsed Hollow' || r === 'Excavation Shaft' || r === 'The Deep Bore') mood = 'dark';
     this.set(mood);
