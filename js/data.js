@@ -10,7 +10,7 @@ const PLAYER = {
   // dodging is a burst of movement with NO invulnerability: get out of the red zone, don't roll through it.
   // Dodges chained within chainWindow cost more each time, and stamina waits longer to refill after one.
   dodgeCost: 18, dodgeTime: .32, dodgeRecovery: .16, dodgeDelay: .5, chainWindow: .9, chainMul: .6,
-  healAmount: 35, healTime: .55, injectors: 3, hurtStun: .2, vigorHp: 15 // each Vigor graft found on the map
+  healAmount: 35, healTime: .35, injectors: 3, hurtStun: .2, vigorHp: 15 // each Vigor graft found on the map
 };
 
 const WEAPONS = {

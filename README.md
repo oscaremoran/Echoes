@@ -9,9 +9,9 @@ No build step and no dependencies. Open `index.html` in a browser, or serve the 
 | Input | Action |
 |---|---|
 | WASD | Move |
-| Space | Dodge (a burst of speed — no invulnerability) |
+| Space | Dodge (a burst of speed — no invulnerability) · hold while standing still: injector |
 | Click | Thrust combo · on a broken enemy: finisher · during/after a dodge: dodge-strike |
-| F | Tap: station/pickup, else weapon special · Hold: injector |
+| F | Station/pickup, else weapon special |
 | E | Fire the Pulse Pistol |
 | X | Swap weapon |
 | Tab | Lock on |

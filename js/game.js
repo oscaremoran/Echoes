@@ -131,7 +131,7 @@ Object.assign(G, {
     const S = this.save, p = this.player, H = S.hud || (S.hud = {});
     if (!H.res && p.res > 0) this.hudReveal('res', 'Resonance fills as you land hits · F spends it on Weapon Special');
     if (!H.pistol && this.stats.kills > 0) this.hudReveal('pistol', 'E fires your Pulse Pistol · a shot interrupts an attack as it winds up');
-    if (!H.inj && p.hp < p.maxHp) this.hudReveal('inj', 'Hold F to use an injector and heal');
+    if (!H.inj && p.hp < p.maxHp) this.hudReveal('inj', 'Stand still and hold Space to use an injector and heal');
     if (!H.weapon && S.slots[1]) this.hudReveal('weapon', 'Your second weapon · X swaps between them');
     if (!this.hudTip && this.tipQ && this.tipQ.length) { this.hudTip = this.tipQ.shift(); Input.clear(); } // shows next frame, with the game paused
   },
@@ -249,20 +249,20 @@ Object.assign(G, {
   // Everything you can use: x, y is its spot on the ground, reach how close F works, hr how near the cursor must be to hover it
   usables() {
     const S = this.save, out = [], V = Story.vance;
-    out.push({ type: 'terminal', label: 'Use Relay K-7 terminal', x: T2P(RELAY.x), y: T2P(RELAY.y), reach: 48, hr: 34 });
+    out.push({ type: 'terminal', label: 'Use Relay K-7 terminal', x: T2P(RELAY.x), y: T2P(RELAY.y), reach: 64, hr: 44 });
     if (V && S.bossDead && !Story.q().deal) out.push({ type: 'vance', label: 'Talk to Vance', x: V.x, y: V.y, reach: 70, hr: 30 });
-    for (const s of STATIONS) out.push({ type: 'station', s, label: S.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station', x: T2P(s.x), y: T2P(s.y), reach: 56, hr: 40 });
-    for (const k of PICKUPS) if (!S.taken[k.id]) out.push({ type: 'pickup', k, x: T2P(k.x), y: T2P(k.y), reach: k.kind === 'ammo' ? 0 : 42, hr: 28,
+    for (const s of STATIONS) out.push({ type: 'station', s, label: S.stations[s.id] ? 'Rest at Resonance Station' : 'Attune Resonance Station', x: T2P(s.x), y: T2P(s.y), reach: 70, hr: 50 });
+    for (const k of PICKUPS) if (!S.taken[k.id]) out.push({ type: 'pickup', k, x: T2P(k.x), y: T2P(k.y), reach: k.kind === 'ammo' ? 0 : 76, hr: 46,
       label: k.kind === 'ammo' ? `Take pulse rounds (+${k.n})` : k.kind === 'weapon' ? 'Take ' + WEAPONS[k.w].name : k.kind === 'vigor' ? 'Take Vigor graft' : k.kind === 'coil' ? 'Take relay coil' : k.kind === 'drum' ? 'Take pulse ammunition drum' : 'Take medical injector' });
     return out;
   },
-  nearUse(p) { return this.usables().find(u => u.reach && Math.hypot(p.x - u.x, p.y - u.y) < u.reach) || null; }, // the one F would use
+  nearUse(p) { let best = null, bd = 1e9; for (const u of this.usables()) { const d = Math.hypot(p.x - u.x, p.y - u.y); if (u.reach && d < u.reach && d < bd) { bd = d; best = u; } } return best; }, // the nearest one F would use
   hoverUse() { // the usable thing under the cursor, if any (it floats about 12px above its spot)
     const m = this.mouseW; let best = null, bd = 1e9;
-    for (const u of this.usables()) { const d = Math.hypot(m.x - u.x, m.y - (u.y - 12)); if (d < u.hr && d < bd) { bd = d; best = u; } }
+    for (const u of this.usables()) { const d = Math.min(Math.hypot(m.x - u.x, m.y - (u.y - 12)), Math.hypot(m.x - u.x, m.y - u.y)); if (d < u.hr && d < bd) { bd = d; best = u; } } // the item or its spot on the ground
     return best;
   },
-  CLICK_REACH: 110, // how close you must be to use something by clicking it
+  CLICK_REACH: 160, // how close you must be to use something by clicking it
   interact() { // F: use what's here, else the weapon special (finishers are a click)
     const it = this.nearInteract(); if (!it) { this.player.tryAbility(); return; }
     this.use(it);
@@ -664,7 +664,7 @@ Object.assign(G, {
       if (this.hover && this.hover.s === s) this.itemGlow(g, x, y + 4, y - 14, '95,242,214', true, 0);
     }
     // pickups: every item floats above its shadow inside a pulsing halo in its own colour, brighter when you're in reach
-    const hv = this.hover, pk = hv && hv.type === 'pickup' ? hv.k : null; // only the hovered item lights up
+    const hv = this.hover, nu = !this.engaged() && this.nearUse(p), pk = hv && hv.type === 'pickup' ? hv.k : nu && nu.type === 'pickup' ? nu.k : null; // the hovered item lights up, or the one F would take
     for (const k of PICKUPS) {
       if (S.taken[k.id]) continue;
       const x = T2P(k.x), gy = T2P(k.y); if (!vis({ x, y: gy })) continue;
@@ -753,8 +753,8 @@ const HUD = {
     const by = H - 28, HS = S.hud || {}, R = Gm.hudRect = {}; let cx = 26;
     if (HS.inj) {
       for (let i = 0; i < S.maxInj; i++) { const x = cx + i * 16; g.fillStyle = 'rgba(12,8,7,.7)'; g.fillRect(x - 2, by - 26, 12, 28); g.fillStyle = i < S.inj ? '#5ff2d6' : '#3a3330'; g.fillRect(x, by - 24, 8, 24); }
-      g.textAlign = 'left'; g.font = F(600, 12); g.fillStyle = 'rgba(239,230,214,.7)'; g.fillText('Hold F', cx + S.maxInj * 16 + 4, by - 6);
-      R.inj = [cx - 8, by - 34, S.maxInj * 16 + 56, 46]; cx += S.maxInj * 16 + 64;
+      g.textAlign = 'left'; g.font = F(600, 12); g.fillStyle = 'rgba(239,230,214,.7)'; g.fillText('Hold Space', cx + S.maxInj * 16 + 4, by - 6);
+      R.inj = [cx - 8, by - 34, S.maxInj * 16 + 80, 46]; cx += S.maxInj * 16 + 88;
     }
     if (HS.weapon) {
       g.textAlign = 'left'; g.font = F(700, 20); g.fillStyle = '#efe6d6'; g.fillText(p.weapon.name, cx, by - 8);
@@ -834,8 +834,8 @@ const HUD = {
 
 // ── DOM overlays: start, station, reader, pause, ending
 const UI = {
-  KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed — no invulnerability)'], ['Click', 'Thrust combo · on a broken enemy: finisher · during or right after a dodge: dodge-strike'],
-    ['E', 'Fire Pulse Pistol'], ['F', 'Tap: use a station or pickup, otherwise weapon special · Hold: injector'],
+  KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed — no invulnerability) · Hold, standing still: injector'], ['Click', 'Thrust combo · on a broken enemy: finisher · during or right after a dodge: dodge-strike'],
+    ['E', 'Fire Pulse Pistol'], ['F', 'Use a station or pickup, otherwise weapon special'],
     ['X', 'Swap weapon'], ['Tab', 'Lock on / cycle'], ['M', 'Map'], ['Esc', 'Pause']],
   $(id) { return document.getElementById(id); },
   init() {

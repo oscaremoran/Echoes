@@ -25,10 +25,12 @@ const Input = {
   down: {}, buf: {}, mouse: { x: 0, y: 0, last: -99 },
   KEY: {
     KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right',
-    Space: 'dodge', KeyE: 'fire', KeyF: 'f', KeyX: 'swap', Tab: 'lock', KeyM: 'map', Escape: 'pause'
+    Space: 'space', KeyE: 'fire', KeyF: 'interact', KeyX: 'swap', Tab: 'lock', KeyM: 'map', Escape: 'pause'
   },
-  // One key, two actions: a quick tap does the first, holding past the threshold does the second
-  COMBO: { f: ['interact', 'heal', .25] }, // F: tap = finisher / use / weapon special, hold = injector
+  // One key, two actions: a quick tap does the first, holding past the threshold does the second.
+  // Space: moving, it dodges at once; standing still, a tap dodges (a backstep) and holding uses an injector.
+  COMBO: { space: ['dodge', 'heal', .2] },
+  moving() { return !!(this.down.up || this.down.down || this.down.left || this.down.right); },
   held: {},
   press(a) { if (!this.down[a]) this.buf[a] = now(); this.down[a] = true; },
   init(cv) {
@@ -38,12 +40,13 @@ const Input = {
       if (a === 'map') { if (!e.repeat) G.onMapKey && G.onMapKey(); return; }
       if (G.uiOpen) return; // menus keep Tab, Space and the arrow keys for buttons and sliders
       e.preventDefault();
+      if (a === 'space' && this.moving()) { if (!e.repeat) this.press('dodge'); return; } // a dodge never waits
       if (this.COMBO[a]) { if (!e.repeat && !this.held[a]) this.held[a] = { t: now(), fired: false }; return; }
       if (!e.repeat) this.press(a); else this.down[a] = true;
     });
     addEventListener('keyup', e => {
       const a = this.KEY[e.code]; if (!a) return;
-      this.down[a] = false;
+      this.down[a] = false; if (a === 'space') this.down.dodge = false;
       const h = this.held[a];
       if (h) { if (!h.fired) this.buf[this.COMBO[a][0]] = now(); delete this.held[a]; }
     });
@@ -59,8 +62,10 @@ const Input = {
   },
   tick() {
     for (const k in this.held) {
-      const h = this.held[k], [, hold, th] = this.COMBO[k];
-      if (h.fired || now() - h.t < th) continue;
+      const h = this.held[k], [tap, hold, th] = this.COMBO[k];
+      if (h.fired) continue;
+      if (k === 'space' && this.moving()) { h.fired = true; this.buf[tap] = now(); continue; } // started moving mid-hold: it's a dodge after all
+      if (now() - h.t < th) continue;
       h.fired = true;
       this.buf[hold] = now();
     }
