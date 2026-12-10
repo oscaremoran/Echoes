@@ -129,12 +129,11 @@ Object.assign(G, {
   hudReveal(key, text) { const S = this.save; (S.hud || (S.hud = {}))[key] = true; this.tipQ = (this.tipQ || []).concat([{ key, text, t: 0 }]); this.persist(); },
   checkReveals(rdt) {
     const S = this.save, p = this.player, H = S.hud || (S.hud = {});
-    if (!H.res && p.res > 0) this.hudReveal('res', `Resonance fills as you land hits · F spends it on ${p.weapon.ability.name}`);
+    if (!H.res && p.res > 0) this.hudReveal('res', 'Resonance fills as you land hits · F spends it on Weapon Special');
     if (!H.pistol && this.stats.kills > 0) this.hudReveal('pistol', 'E fires your Pulse Pistol · a shot interrupts an attack as it winds up');
     if (!H.inj && p.hp < p.maxHp) this.hudReveal('inj', 'Hold F to use an injector and heal');
     if (!H.weapon && S.slots[1]) this.hudReveal('weapon', 'Your second weapon · X swaps between them');
-    if (!this.hudTip && this.tipQ && this.tipQ.length) this.hudTip = this.tipQ.shift();
-    if (this.hudTip && (this.hudTip.t += rdt) > this.TIP_T) this.hudTip = null;
+    if (!this.hudTip && this.tipQ && this.tipQ.length) { this.hudTip = this.tipQ.shift(); Input.clear(); } // shows next frame, with the game paused
   },
   perk(id) { return !!(this.save && this.save.perks[id]); },
   ammoMax() { return PISTOL.max + (this.save.ammoBonus || 0); },
@@ -354,6 +353,11 @@ Object.assign(G, {
       this.time += rdt; Story.updScene(rdt); const sc = Story.scene;
       if (sc) { const k = 1 - Math.exp(-4 * rdt); this.cam.x = lerp(this.cam.x, T2P(sc.D.cam[0]), k); this.cam.y = lerp(this.cam.y, T2P(sc.D.cam[1]), k); }
       for (const t of this.toasts) t.t += rdt; this.toasts = this.toasts.filter(t => t.t < t.dur);
+      Music.update(this); return;
+    }
+    if (this.hudTip && !this.dying) { // a new part of the HUD: the game holds still until you've read it
+      const T = this.hudTip; T.t += rdt; Input.tick();
+      if (T.t > .5 && (Input.take('light') || Input.take('interact') || Input.take('dodge'))) { this.hudTip = null; Input.clear(); }
       Music.update(this); return;
     }
     Story.updRadio(rdt);
@@ -807,10 +811,13 @@ const HUD = {
     // a newly revealed part of the HUD: a pulsing white outline and one line saying what it is
     const tip = Gm.hudTip, tr = tip && Gm.hudRect && Gm.hudRect[tip.key];
     if (tr && !Gm.dying) {
-      const a = clamp(Math.min(tip.t * 3, (Gm.TIP_T - tip.t) * 2), 0, 1), pulse = .6 + .4 * Math.sin(Gm.time * 6);
-      g.save(); g.globalAlpha = a; g.strokeStyle = `rgba(255,255,255,${pulse})`; g.lineWidth = 2.5; g.strokeRect(tr[0], tr[1], tr[2], tr[3]);
+      const a = clamp(tip.t * 4, 0, 1), pulse = .6 + .4 * Math.sin(Gm.time * 6);
+      g.save(); g.globalAlpha = a * .5; g.fillStyle = '#000'; // paused: dim everything but the part being introduced
+      g.fillRect(0, 0, W, tr[1]); g.fillRect(0, tr[1] + tr[3], W, H - tr[1] - tr[3]); g.fillRect(0, tr[1], tr[0], tr[3]); g.fillRect(tr[0] + tr[2], tr[1], W - tr[0] - tr[2], tr[3]);
+      g.globalAlpha = a; g.strokeStyle = `rgba(255,255,255,${pulse})`; g.lineWidth = 2.5; g.strokeRect(tr[0], tr[1], tr[2], tr[3]);
       g.font = F(600, 15); g.textAlign = 'left'; const tw = g.measureText(tip.text).width + 24, below = tr[1] < H / 2, ty = below ? tr[1] + tr[3] + 10 : tr[1] - 44;
-      g.fillStyle = 'rgba(255,255,255,.95)'; g.fillRect(tr[0], ty, tw, 32); g.fillStyle = '#1c1412'; g.fillText(tip.text, tr[0] + 12, ty + 21); g.restore();
+      g.fillStyle = 'rgba(255,255,255,.95)'; g.fillRect(tr[0], ty, tw, 32); g.fillStyle = '#1c1412'; g.fillText(tip.text, tr[0] + 12, ty + 21);
+      g.font = F(500, 13); g.fillStyle = 'rgba(255,255,255,.8)'; g.fillText(tip.t > .5 ? 'Click, F or Space to continue' : '', tr[0], below ? ty + 52 : ty - 10); g.restore();
     }
     Story.drawHUD(g, W, H, F);
     // death
