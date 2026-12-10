@@ -201,12 +201,12 @@ const RADIO = {
 };
 
 // Last-cams. Positions are in tiles. Each actor: k (human, or an enemy type), keys [[time, x, y], ...] (a path, held at the ends),
-// at [x, y, radius]: walking within radius tiles of it starts the replay (once, when nothing is hunting you).
+// region: the replay plays once, the moment you clear that area, just before its guardian arrives (G.triggers).
 // from/to (when it is on screen; at `to` it is gone), look [[time, actor or null], ...] (null: face where it walks), rise (grows in).
 // fx [[time, kind, actor, actor]]: shot, burst, slam, hit, static, door (door: [time, 'door', x, y, width]). lines [[time, speaker, text]].
 const SCENES = {
   pike: {
-    name: 'Pike’s last-cam', src: 'Suit recorder · Vance’s crew', at: [53, 66, 4], cam: [59, 57.5], dur: 12,
+    name: 'Pike’s last-cam', src: 'Suit recorder · Vance’s crew', region: 'Dust Flats', cam: [59, 57.5], dur: 12,
     actors: {
       pike: { k: 'human', keys: [[0, 54.5, 61], [3, 57, 58.4], [5.5, 58, 57.6]], to: 10.4, look: [[0, null], [5.5, 'mother']] },
       s1: { k: 'swarmer', keys: [[0, 60, 56], [8.8, 60, 56], [10.2, 58.4, 57.4]], look: [[0, 'pike']] },
@@ -222,7 +222,7 @@ const SCENES = {
       [5.6, 'PIKE', 'What big one?'], [7.2, 'PIKE', '…Oh. That big one.'], [9.3, 'PIKE', 'Boss? BOSS—']]
   },
   reyes1: {
-    name: 'Reyes’s last-cam · Kestrel', src: 'Suit recorder · Vance’s crew', at: [67, 31, 4], cam: [75, 28.6], dur: 13.5,
+    name: 'Reyes’s last-cam · Kestrel', src: 'Suit recorder · Vance’s crew', region: 'Relay Outpost Kestrel', cam: [75, 28.6], dur: 13.5,
     actors: {
       captain: { k: 'captain', keys: [[0, 77, 27]], look: [[0, 'reyes'], [8.1, 'vance']] },
       reyes: { k: 'human', keys: [[0, 71, 29], [2.4, 73, 28.2], [4.1, 75.2, 27.4], [4.5, 73.2, 28.6], [9.6, 73.2, 28.6], [11.8, 68, 31]], look: [[0, 'captain'], [9.6, null]] },
@@ -233,7 +233,7 @@ const SCENES = {
       [6.2, 'VANCE', 'Only on the front! Go round!'], [9.4, 'VANCE', 'Okay. We come back with something heavier.'], [11.4, 'REYES', 'We don’t have anything heavier.']]
   },
   reyes2: {
-    name: 'Reyes’s last-cam · the quarry', src: 'Suit recorder · Vance’s crew', at: [96, 27, 4], cam: [102, 37.5], dur: 11,
+    name: 'Reyes’s last-cam · the quarry', src: 'Suit recorder · Vance’s crew', region: 'Open-Cut Quarry', cam: [102, 37.5], dur: 11,
     actors: {
       reyes: { k: 'human', keys: [[0, 99, 30.5], [5.4, 102.6, 38.4], [6.4, 103.4, 39.2]], to: 8.7, look: [[0, null], [6.4, 'alpha']] },
       vance: { k: 'human', keys: [[0, 101, 31], [4.2, 104, 40], [5, 104.5, 42.4]], look: [[0, null], [5, 'reyes']] },

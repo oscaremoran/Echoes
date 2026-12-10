@@ -1,6 +1,6 @@
 'use strict';
 // ── Story: THE BIG SCORE (text in data.js: RADIO, SCENES, TUNNEL, RELAY_TEXT, VANCE_SPOT, ENDING).
-// Vance talks over the radio; his dead crew's last moments replay as holograms when you walk into the place it happened;
+// Vance talks over the radio; his dead crew's last moments replay as holograms when you clear the area it happened in;
 // he blows the service tunnel in your face; after the Excavator falls he confronts you and you split it.
 // Nothing story-related starts while an enemy is hunting you (G.engaged()), except the boss's own lines.
 // State lives in G.save.q:
@@ -91,10 +91,7 @@ const Story = {
   update(dt) {
     const S = G.save, q = this.q(), V = this.vance, p = G.player;
     if (!p || p.state === 'dead') return;
-    const calm = this.calmT <= 0 && !G.uiOpen;
     if (this.openFrom && dist(p, this.openFrom) > 3 * TILE) { this.openFrom = null; this.radio('open'); }
-    // replays start when you walk into the place it happened
-    if (calm && !this.scene) for (const id in SCENES) { const A = SCENES[id].at; if (!this.seen()[id] && Math.hypot(p.x / TILE - A[0] - .5, p.y / TILE - A[1] - .5) < A[2]) { this.playScene(id); return; } }
     // the service tunnel: halfway along, the bomb
     const Rn = this.runner;
     if (Rn && !Rn.leaving && !this.cut && p.x / TILE > World.TUNNEL_BOMB.x - 6 && p.x / TILE < World.TUNNEL_BOMB.x && Math.abs(p.y / TILE - World.TUNNEL_BOMB.y - .5) < 4) this.startCut();

@@ -493,7 +493,10 @@ Object.assign(G, {
     // area gates: open for good once every enemy from that area is dead
     for (const m of this.pendingMinis.slice()) { // a guardian arrives once the rest of its area is dead
       const reg = (regionAt(m.x, m.y) || {}).name;
-      if (!this.enemies.some(e => !e.dead && !e.d.mini && e.region === reg)) this.spawnMini(m);
+      if (this.enemies.some(e => !e.dead && !e.d.mini && e.region === reg)) continue;
+      const sc = Object.keys(SCENES).find(id => SCENES[id].region === reg); // first, the flashback of how this guardian got Vance's crew
+      if (sc && !Story.seen()[sc]) { Story.playScene(sc); if (Story.scene) return; } // the guardian arrives once it ends
+      this.spawnMini(m);
     }
     this.gateLeft = {};
     for (const gt of AREA_GATES) {
