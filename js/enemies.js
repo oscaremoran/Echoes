@@ -4,6 +4,7 @@ class Enemy {
   constructor(type, x, y) {
     const d = ENEMY_DEFS[type];
     this.type = type; this.d = d; this.x = x; this.y = y; this.home = { x, y }; this.r = d.r;
+    this.boundT = 0;
     this.hp = d.hp; this.maxHp = d.hp; this.stg = 0; this.stgT = 0; this.unbal = false;
     this.state = 'idle'; this.t = 0; this.face = rand(0, TAU); this.vx = 0; this.vy = 0;
     this.cds = {}; this.atk = null; this.steps = null; this.step = 0; this.hitDone = false; this.fired = false;
@@ -11,8 +12,9 @@ class Enemy {
     this.think = rand(0, .3); this.lastSeen = 0; this.lx = x; this.ly = y; this.anim = rand(0, 9); this.showBar = 0; this.stagDur = .5;
   }
   wmul() { return this.p2 ? .85 : 1; }
+  get name() { return this.d.name; }
   tgt() { const d = G.decoy; return d && this.lure === d ? d : G.player; } // Afterimage: lured enemies go for the echo
-  spd() { return this.d.speed * (this.p2 ? this.d.phase2.speed : 1); }
+  spd() { return this.d.speed * (this.p2 ? this.d.phase2.speed : 1) * (this.boundT > 0 ? .45 : 1); }
   attackList() { return this.p2 ? this.d.attacks.concat(this.d.phase2.attacks) : this.d.attacks; }
   enterP2() { // half-health turn: like the Excavator's armour break, in miniature
     const P2 = this.d.phase2; this.p2 = true; this.atk = null; this.stg = 0; this.unbal = false;
@@ -22,6 +24,7 @@ class Enemy {
     G.toastOnce('p2', 'Wounded elites change tactics at half health — watch for new attacks.');
   }
   crashStun(d) { // stalled after hitting a wall or whiffing: open to punishment
+    if (this.trailT) { World.tempBrambles([...this.trailT], 7); this.trailT = null; }
     if (this.atk) this.cds[this.atk.id] = this.atk.cd;
     this.state = 'crashed'; this.t = 0; this.crashDur = d; this.atk = null; this.vx = this.vy = 0;
     if (dist(this, G.player) < 700) { G.shake(5); Sfx.play('armor'); }
@@ -32,7 +35,7 @@ class Enemy {
   aggro() {
     if (this.state !== 'idle' && this.state !== 'return') return;
     this.state = 'chase'; this.t = 0; this.lastSeen = 0;
-    if (this.d.mini && !this.announced) { this.announced = true; G.banner = { t: 0, title: this.d.name, sub: 'Guardian of ' + (this.region || 'the Frontier') }; Sfx.play('roar'); }
+    if (this.d.mini && !this.announced) { this.announced = true; G.banner = { t: 0, title: this.name, sub: 'Guardian of ' + (this.region || 'the Frontier') }; Sfx.play('roar'); }
     for (const o of G.enemies) if (o !== this && !o.dead && !o.d.boss && o.state === 'idle' && dist(o, this) < 230) { o.state = 'chase'; o.t = 0; }
   }
   threat() { // agile enemies hop away from slow, committed swings
@@ -47,12 +50,14 @@ class Enemy {
     if (this.markT > 0) this.markT -= dt;
     if (this.showBar > 0) this.showBar -= dt;
     for (const k in this.cds) this.cds[k] -= dt;
+    if (this.boundT > 0) this.boundT -= dt;
     this.stgT -= dt;
     if (this.stgT <= 0 && this.state !== 'broken') { this.stg = Math.max(0, this.stg - this.d.poise * .35 * dt); if (this.stg < this.d.poise * .5) this.unbal = false; }
     this.t += dt;
     if (this.hop && this.state !== 'attack') this.hop = 0; // a leap cut short mid-air comes back down
     const p = G.player, D = this.d; let tv = null;
     switch (this.state) {
+      case 'wrapped': this.vx *= Math.exp(-6 * dt); this.vy *= Math.exp(-6 * dt); if (this.boundT <= 0) { this.state = 'chase'; this.t = 0; } break;
       case 'idle': {
         if (p.state !== 'dead' && !G.safeAt(p.x, p.y) && dist(this, p) < D.aggro && World.los(this.x, this.y, p.x, p.y)) { this.aggro(); break; }
         const dh = dist(this, this.home);
@@ -62,7 +67,7 @@ class Enemy {
       }
       case 'return': {
         const dh = dist(this, this.home), a = angTo(this, this.home);
-        if (dh < 12) { this.state = 'idle'; this.hp = this.maxHp; this.stg = 0; this.unbal = false; this.p2 = false; this.shieldBroken = false; this.cds = {}; break; } // a full reset, phase and shield included
+        if (dh < 12 || this.d.rooted) { this.state = 'idle'; this.hp = this.maxHp; this.stg = 0; this.unbal = false; this.p2 = false; this.shieldBroken = false; this.cds = {}; break; } // a full reset, phase and shield included
         if (p.state !== 'dead' && !G.safeAt(p.x, p.y) && dist(this, p) < D.aggro * .6 && World.los(this.x, this.y, p.x, p.y) && dist(this, this.home) < D.leash * .8) { this.state = 'chase'; this.lastSeen = 0; break; }
         const dir = this.steer(a); tv = { x: Math.cos(dir) * D.speed, y: Math.sin(dir) * D.speed }; this.face = turnTo(this.face, a, dt * 5);
         break;
@@ -117,7 +122,7 @@ class Enemy {
     this.gaps = G.makeGaps(3);
     if (dist(this, G.player) < 700) Sfx.play(this.steps[0].red ? 'telered' : 'tele');
   }
-  endAttack() { this.cds[this.atk.id] = this.atk.cd; this.atk = null; this.state = 'chase'; this.t = 0; this.think = rand(.15, .4); }
+  endAttack() { if (this.trailT) { World.tempBrambles([...this.trailT], 7); this.trailT = null; } this.cds[this.atk.id] = this.atk.cd; this.atk = null; this.state = 'chase'; this.t = 0; this.think = rand(.15, .4); }
 
   updAttack(dt) {
     const s = this.steps[this.step], p = G.player, w = s.w * this.wmul(), T = this.t;
@@ -131,10 +136,15 @@ class Enemy {
       if (s.crash && this.bumped) { this.crashStun(s.crash); return; }
       if (s.leap) { const k = clamp((T - w) / s.a, 0, 1), tx = lerp(this.lsx, this.lx, k), ty = lerp(this.lsy, this.ly, k); this.vx = (tx - this.x) / Math.max(dt, .001); this.vy = (ty - this.y) / Math.max(dt, .001); this.hop = Math.sin(k * Math.PI); }
       else if (s.lunge) { const k = 1 - (T - w) / s.a; this.vx = Math.cos(this.face) * s.lunge * (.4 + .6 * k); this.vy = Math.sin(this.face) * s.lunge * (.4 + .6 * k); }
-      if (!this.hitDone && !s.proj && !s.leap && !s.summon && !s.rockfall && this.shapeHits(s, p)) { this.hitDone = true; G.hitPlayer(this, { dmg: s.dmg, red: !!s.red, kb: s.kb || (s.red ? 320 : 200), owner: this }); }
+      if (!this.hitDone && !s.proj && !s.leap && !s.summon && !s.rockfall && this.shapeHits(s, p)) {
+        this.hitDone = true; const r = G.hitPlayer(this, { dmg: s.dmg, red: !!s.red, kb: s.pull ? 0 : s.kb || (s.red ? 320 : 200), owner: this });
+        if (s.pull && r === 'hit') G.snare(this, s); // a snare drags you in and roots you
+      }
+      if (s.trail && s.lunge) { const tx = Math.floor((this.x - Math.cos(this.face) * this.r * 1.6) / TILE), ty = Math.floor((this.y - Math.sin(this.face) * this.r * 1.6) / TILE); (this.trailT || (this.trailT = new Set())).add(ty * World.W + tx); }
       if (G.decoy && !s.proj && !s.leap && !s.summon && !s.rockfall && this.shapeHits(s, G.decoy)) G.popDecoy();
     } else if (T < w + s.a + s.r) {
       this.vx *= .8; this.vy *= .8;
+      if (this.trailT) { World.tempBrambles([...this.trailT], 7); this.trailT = null; } // a Thornback's charge leaves brambles where it ran
       if (!this.nmDone) { this.nmDone = true; if (!this.hitDone && !s.proj && !s.summon && !s.rockfall && this.nearMiss(s, p)) G.nearMiss(); }
       if (s.leap && !this.landed) {
         this.landed = true; this.hop = 0; this.vx = this.vy = 0;
@@ -168,7 +178,7 @@ class Enemy {
     if (s.summon) {
       const S = s.summon, mine = G.enemies.filter(e => !e.dead && e.mother === this).length;
       for (let i = 0; i < Math.min(S.n, S.cap - mine); i++) {
-        const a = rand(0, TAU), x = this.x + Math.cos(a) * (this.r + 24), y = this.y + Math.sin(a) * (this.r + 24);
+        const a = rand(0, TAU), c = S.near ? G.player : this, d = S.near ? rand(110, 190) : this.r + 24, x = c.x + Math.cos(a) * d, y = c.y + Math.sin(a) * d;
         if (World.solidPx(x, y)) continue;
         const m = new Enemy(S.type, x, y); m.mother = this; m.minion = true; m.region = this.region; m.state = 'chase'; m.xpMul = .2; G.enemies.push(m);
         G.burst(x, y, 10, this.d.ichor, 140, 2, .5);
@@ -192,6 +202,10 @@ class Enemy {
 
   hitMods(h, behind, front) {
     let dm = 1, sm = 1, tag = null;
+    if (this.boundT > 0 && h.from === G.player) { // wrapped by the whip: a heavy blow on it is the punish
+      this.boundT = 0; if (this.state === 'wrapped') { this.state = 'stagger'; this.t = 0; this.stagDur = .35; }
+      return h.kinetic ? { dm: WRAP.punish, sm: WRAP.punishStg, tag: 'punish' } : { dm: WRAP.other, sm: 1.3, tag: null };
+    }
     if (this.state === 'crashed') return { dm: 1.75, sm: 2, tag: 'core' };
     if (this.d.shield && !this.shieldBroken && front && this.state !== 'broken' && this.state !== 'stagger') {
       if (h.ranged) { dm = 0; sm = .2; } else if (h.kinetic) { dm = .6; sm = 1.4; } else { dm = .15; sm = .3; }
@@ -216,8 +230,9 @@ class Enemy {
     dmg = Math.max(m.dm > 0 ? 1 : 0, Math.round(dmg));
     const armored = m.tag === 'shield' || (arm > .2 && (h.pen ?? .3) < .5);
     this.hp -= dmg; this.flash = .1; this.showBar = 4;
-    G.num(this.x + rand(-6, 6), this.y - this.r - 8, m.tag === 'core' ? dmg + '!' : dmg, m.tag === 'core' ? '#7ff7e4' : armored ? '#a9b4c0' : '#fff6e0');
-    Sfx.play(m.tag === 'core' ? 'core' : armored ? 'armor' : 'hit');
+    G.num(this.x + rand(-6, 6), this.y - this.r - 8, m.tag === 'core' || m.tag === 'punish' ? dmg + '!' : dmg, m.tag === 'punish' ? '#ffd27a' : m.tag === 'core' ? '#7ff7e4' : armored ? '#a9b4c0' : '#fff6e0');
+    if (m.tag === 'punish') { G.num(this.x, this.y - this.r - 30, 'Punish', '#ffd27a'); G.ring(this.x, this.y, this.r + 22, '#ffd27a'); G.shake(8); G.hitstop = Math.max(G.hitstop, .12); }
+    Sfx.play(m.tag === 'core' || m.tag === 'punish' ? 'core' : armored ? 'armor' : 'hit');
     G.burst(h.from.x * .3 + this.x * .7, h.from.y * .3 + this.y * .7, armored ? 6 : 8, armored ? '#ffe2a8' : this.d.ichor, 200, 2, .35);
     if (m.tag === 'shield' && !h.kinetic && !h.ranged) G.toastOnce('shield', 'The shield absorbs frontal attacks. Get behind it — or bring something heavy.');
     if (armored && m.tag !== 'shield' && h.pen < .3) G.toastOnce('armor', 'Your weapon barely scratches this armour.');
@@ -238,7 +253,7 @@ class Enemy {
     if (!this.unbal && this.stg >= this.d.poise * .5) { this.unbal = true; this.interrupt(.45); return; }
     if (h.ranged && !this.d.mini && this.state === 'attack' && this.steps && this.t < this.steps[this.step].w * this.wmul()) { this.interrupt(.55); G.num(this.x, this.y - this.r - 24, 'Interrupted', '#8ff7ff'); G.toastOnce('interrupt', 'A pistol shot during a wind-up interrupts the attack.'); return; }
     if (this.d.light && this.state !== 'attack') this.interrupt(.25);
-    if (this.d.light && !h.ranged) { const a = Math.atan2(this.y - h.from.y, this.x - h.from.x); this.vx += Math.cos(a) * 60; this.vy += Math.sin(a) * 60; } // small knockback, so the next hit in a chain still connects
+    if (this.d.light && !h.ranged && !this.d.rooted) { const a = Math.atan2(this.y - h.from.y, this.x - h.from.x); this.vx += Math.cos(a) * 60; this.vy += Math.sin(a) * 60; } // small knockback, so the next hit in a chain still connects
   }
   breakPoise() {
     this.state = 'broken'; this.t = 0; this.stg = this.d.poise; this.atk = null;
@@ -247,11 +262,13 @@ class Enemy {
   interrupt(dur) { this.state = 'stagger'; this.t = 0; this.stagDur = dur; this.atk = null; }
   takeFinisher(dmg) {
     if (this.dead || this.dormant) return;
+    this.finishing = true;
     this.hp -= Math.round(dmg); this.flash = .2; this.showBar = 4;
     G.num(this.x, this.y - this.r - 14, Math.round(dmg), '#7ff7e4');
     G.burst(this.x, this.y, 26, this.d.ichor, 300, 3, .7);
     this.stg = 0; this.unbal = false;
     if (this.hp <= 0) this.die(); else { this.state = 'stagger'; this.t = 0; this.stagDur = .6; this.phaseCheck(); }
+    this.finishing = false;
   }
   die() {
     if (this.dead) return;
@@ -261,7 +278,7 @@ class Enemy {
       G.save.minis[this.type] = true; G.persist();
       for (const m of G.enemies) if (m.mother === this && !m.dead) m.die();
       G.save.sp = (G.save.sp || 0) + 1; G.persist();
-      G.banner = { t: 0, title: this.d.name + ' defeated', sub: 'Skill point earned' }; G.shake(12); G.ring(this.x, this.y, 120, '#ffd27a'); Story.onMini(this.type);
+      G.banner = { t: 0, title: this.name + ' defeated', sub: 'Skill point earned' }; G.shake(12); G.ring(this.x, this.y, 120, '#ffd27a'); Story.onMini(this.type);
       G.perkPending = 1.4;
     }
     G.burst(this.x, this.y, 22, this.d.ichor, 260, 3, .8); Sfx.play('kill');
@@ -350,6 +367,79 @@ class Enemy {
     if (this.state === 'stagger' || this.state === 'broken' || this.state === 'crashed') g.rotate(Math.sin(G.time * 30) * .08);
     this['draw_' + this.type](g, wind, act, s);
     g.restore();
+    if (this.boundT > 0 && !this.dead) { // wrapped: coils of the whip around it
+      g.save(); g.translate(this.x, this.y); g.strokeStyle = '#a8e07a'; g.lineWidth = 3;
+      for (let k = 0; k < 3; k++) { g.beginPath(); g.ellipse(0, k * 5 - 7, this.r + 3, (this.r + 3) * .4, 0, 0, TAU); g.stroke(); }
+      g.restore();
+    }
+  }
+  // ── the Verdant's creatures (facing +x)
+  vine(g, L, curl, col, w) { // a lashing vine from the origin out to L, curling back as it winds up
+    g.strokeStyle = col; g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(0, 0);
+    const n = 8; for (let i = 1; i <= n; i++) { const k = i / n, x = L * k * (1 - curl * .7), y = Math.sin(k * 5 + this.anim * 2) * 5 * (1 - curl) + curl * 26 * Math.sin(k * Math.PI); g.lineTo(x, y); }
+    g.stroke(); g.lineCap = 'butt';
+  }
+  draw_lasher(g, wind, act, s) {
+    g.fillStyle = this.fc('#3d5a2c'); for (let k = 0; k < 6; k++) { const a = k / 6 * TAU + .3; g.beginPath(); g.ellipse(Math.cos(a) * 12, Math.sin(a) * 12, 9, 4, a, 0, TAU); g.fill(); } // leaves at its base
+    const L = act && s ? s.reach : 26 + Math.sin(this.anim) * 4;
+    this.vine(g, L, wind, this.fc(s && s.pull ? '#c8e090' : '#7fb05a'), s && s.pull ? 4 : 5);
+    if (act && s) { g.fillStyle = this.fc('#e8f4c0'); g.beginPath(); g.arc(L, 0, 4, 0, TAU); g.fill(); }
+    g.fillStyle = this.fc('#5f8f4a'); g.beginPath(); g.arc(0, 0, 11, 0, TAU); g.fill();
+    g.fillStyle = this.fc('#8fd06a'); g.beginPath(); g.arc(-2, -2, 6, 0, TAU); g.fill();
+    g.fillStyle = '#e0607a'; g.beginPath(); g.arc(4, 0, 3 + wind * 2, 0, TAU); g.fill(); // its mouth opens as it winds up
+  }
+  draw_thornback(g, wind, act, s) {
+    const st = Math.sin(this.anim * 1.4) * 5, ch = s && s.id === 'charge';
+    g.fillStyle = this.fc('#4a3424'); for (const [x, sd] of [[10, -1], [10, 1], [-10, -1], [-10, 1]]) g.fillRect(x + (sd * x > 0 ? st : -st) - 3, sd * 14 - 3, 7, 6);
+    g.fillStyle = this.fc('#7a5236'); g.beginPath(); g.ellipse(-2, 0, 20, 14, 0, 0, TAU); g.fill();
+    g.fillStyle = this.fc('#9a6a44'); g.beginPath(); g.ellipse(14 + (act ? 4 : -wind * 3), 0, 9, 8, 0, 0, TAU); g.fill(); // head, lowered for a charge
+    g.strokeStyle = this.fc('#efe2c8'); g.lineWidth = 2.5; for (const sd of [-1, 1]) { g.beginPath(); g.moveTo(19, sd * 4); g.quadraticCurveTo(27, sd * 6, 26, sd * 12); g.stroke(); } // tusks
+    g.strokeStyle = this.fc(ch && wind > 0 ? '#c84a3a' : '#3d5a2c'); g.lineWidth = 2; // brambles along its back, bristling before a charge
+    for (let k = 0; k < 7; k++) { const x = -16 + k * 4.5, L = 5 + (k % 2) * 3 + (ch ? wind * 4 : 0); g.beginPath(); g.moveTo(x, -3); g.lineTo(x - 3, -3 - L); g.moveTo(x, 3); g.lineTo(x - 3, 3 + L); g.stroke(); }
+    g.fillStyle = '#ffd27a'; g.fillRect(19, -4, 2, 2); g.fillRect(19, 2, 2, 2);
+  }
+  draw_warden(g, wind, act, s) {
+    const slam = s && s.slam, sweep = s && s.id === 'sweep', lift = slam ? wind : 0, sw = sweep ? (act ? 1 : -wind * .6) : 0;
+    g.fillStyle = this.fc('#3b2a1e'); for (const [x, y] of [[-14, -20], [-14, 20], [8, -22], [8, 22]]) { g.beginPath(); g.arc(x + Math.sin(this.anim + x) * 3, y, 7, 0, TAU); g.fill(); } // root-feet
+    for (const sd of [-1, 1]) { // branch arms
+      const ax = 26 + lift * 10 + (sd > 0 ? sw * 14 : 0), ay = sd * (30 - (sd > 0 ? sw * 26 : 0) - lift * 6);
+      g.strokeStyle = this.fc('#5a3f2a'); g.lineWidth = 10; g.lineCap = 'round'; g.beginPath(); g.moveTo(4, sd * 18); g.quadraticCurveTo(18, sd * 30, ax, ay); g.stroke(); g.lineCap = 'butt';
+      g.fillStyle = this.fc('#2c5234'); g.beginPath(); g.arc(ax, ay, 9 + lift * 3, 0, TAU); g.fill();
+    }
+    g.fillStyle = this.fc('#5a3f2a'); g.beginPath(); g.arc(0, 0, 24, 0, TAU); g.fill(); // trunk
+    g.strokeStyle = 'rgba(0,0,0,.3)'; g.lineWidth = 2; for (let k = 0; k < 4; k++) { g.beginPath(); g.arc(0, 0, 6 + k * 5, k, k + 2); g.stroke(); }
+    g.fillStyle = this.fc(this.p2 ? '#3d5a2c' : '#2c5234'); for (const [x, y, r] of [[-10, -12, 14], [-12, 12, 13], [-20, 0, 12], [-2, 0, 10]]) { g.beginPath(); g.arc(x, y, r, 0, TAU); g.fill(); } // its crown, pulled back over its shoulders
+    g.fillStyle = 'rgba(120,170,100,.35)'; g.beginPath(); g.arc(-12, -14, 7, 0, TAU); g.fill();
+    g.fillStyle = this.p2 ? '#ff9a3c' : '#e8d060'; g.fillRect(14, -8, 4, 4); g.fillRect(14, 4, 4, 4);
+  }
+  draw_hale(g, wind, act, s) {
+    // the camp's head of security, still in his armour, still upright; the forest is growing through him
+    const p2 = this.p2, bob = Math.sin(this.anim) * 1.5;
+    if (p2) g.rotate(Math.sin(G.time * 13) * Math.sin(G.time * 3.1) * .12); // the vines move him now, not quite right
+    g.fillStyle = this.fc('#2e3238'); g.fillRect(-4 + bob, -8, 8, 4); g.fillRect(-4 - bob, 4, 8, 4);
+    g.fillStyle = this.fc(p2 ? '#4a5048' : '#566070'); g.beginPath(); g.moveTo(9, 0); g.quadraticCurveTo(5, -15, -11, -12); g.lineTo(-15, -3); g.lineTo(-15, 3); g.lineTo(-11, 12); g.quadraticCurveTo(5, 15, 9, 0); g.fill();
+    g.fillStyle = this.fc('#7a8692'); g.fillRect(-6, -14, 9, 5); g.fillRect(-6, 9, 9, 5); // shoulder plates
+    if (p2) { g.strokeStyle = '#1c2024'; g.lineWidth = 1.5; g.beginPath(); g.moveTo(-8, -10); g.lineTo(-2, -4); g.lineTo(-6, 2); g.moveTo(0, 8); g.lineTo(-4, 12); g.stroke(); } // split armour
+    g.strokeStyle = this.fc('#5f8f4a'); g.lineWidth = p2 ? 3 : 1.8; // vines threaded through the joints
+    g.beginPath(); g.moveTo(-14, -2); g.quadraticCurveTo(-4, -16, 4, -9); g.moveTo(-12, 6); g.quadraticCurveTo(-2, 14, 6, 6); if (p2) { g.moveTo(2, -6); g.quadraticCurveTo(14, -16, 22, -10 + Math.sin(G.time * 6) * 4); g.moveTo(2, 6); g.quadraticCurveTo(14, 16, 22, 10 - Math.sin(G.time * 5) * 4); } g.stroke();
+    g.fillStyle = '#f0ece0'; for (const [x, y] of [[-4, -13], [-1, 12], [-9, -8], p2 ? [3, 13] : [-9, 9]]) { g.beginPath(); g.arc(x, y, 1.8, 0, TAU); g.fill(); } // small white blooms
+    g.fillStyle = this.fc('#3a3f45'); g.beginPath(); g.arc(1, 0, 6.5, 0, TAU); g.fill(); // helmet
+    g.fillStyle = '#c8bca4'; g.beginPath(); g.arc(1, 2, 4, -.4, 1.9); g.fill(); // pale bark creeping over half his face
+    g.fillStyle = p2 ? '#a8e07a' : '#8ff0ff'; g.fillRect(4, -3.5, 3, 4); // the visor light, still on
+    if (!this.shieldBroken) { // riot shield
+      const sx = 13 + (s && s.id === 'bash' ? (act ? 6 : -wind * 3) : 0);
+      g.fillStyle = this.fc('#7a8692'); g.fillRect(sx, -15, 6, 30); g.fillStyle = 'rgba(255,255,255,.2)'; g.fillRect(sx + 4, -15, 2, 30); g.fillStyle = '#d8842f'; g.fillRect(sx, -2, 6, 4);
+    } else { g.strokeStyle = this.fc('#5f8f4a'); g.lineWidth = 2.5; g.beginPath(); g.moveTo(8, 0); g.lineTo(20 + (act ? 10 : 0), Math.sin(G.time * 9) * 6); g.stroke(); }
+    if (s && (s.id === 'baton' || this.atk && this.atk.id === 'baton')) { g.save(); g.translate(6, -10); g.rotate(-.6 * wind + (act ? .8 : 0)); g.fillStyle = this.fc('#1c2024'); g.fillRect(0, -2, 22, 4); g.restore(); }
+  }
+  draw_matriarch(g, wind, act, s) {
+    g.fillStyle = this.fc('#2c4426'); for (let k = 0; k < 8; k++) { const a = k / 8 * TAU + .2; g.beginPath(); g.ellipse(Math.cos(a) * 30, Math.sin(a) * 30, 22, 9, a, 0, TAU); g.fill(); } // great leaves
+    const lash = s && s.reach, L = act && lash ? s.reach : 40;
+    for (let k = 0; k < 5; k++) { g.save(); g.rotate((k - 2) * .45 + (lash && act ? 0 : Math.sin(this.anim * .7 + k) * .2)); this.vine(g, k === 2 ? L : 34 + k * 3, wind, this.fc('#7fb05a'), k === 2 ? 7 : 4); g.restore(); }
+    g.fillStyle = this.fc('#4d7a3a'); g.beginPath(); g.arc(0, 0, 26, 0, TAU); g.fill();
+    g.fillStyle = this.fc('#6a9a4a'); for (let k = 0; k < 6; k++) { const a = k / 6 * TAU; g.beginPath(); g.ellipse(Math.cos(a) * 14, Math.sin(a) * 14, 10, 6, a, 0, TAU); g.fill(); }
+    g.fillStyle = '#5a1a2a'; g.beginPath(); g.arc(4, 0, 10 + wind * 5, 0, TAU); g.fill(); // the maw
+    g.fillStyle = '#f0e0d0'; for (let k = 0; k < 8; k++) { const a = k / 8 * TAU; g.beginPath(); g.moveTo(4 + Math.cos(a) * (10 + wind * 5), Math.sin(a) * (10 + wind * 5)); g.lineTo(4 + Math.cos(a + .2) * 5, Math.sin(a + .2) * 5); g.lineTo(4 + Math.cos(a - .2) * 5, Math.sin(a - .2) * 5); g.fill(); }
   }
   draw_mother(g, wind, act) {
     g.save(); g.scale(2.1, 2.1); this.draw_swarmer(g, wind, act); g.restore();

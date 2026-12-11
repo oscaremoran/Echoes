@@ -81,6 +81,7 @@ const World = {
     crack('hollow', 35.5, 48.5, 2.4);
     crack('nook', 118, 17.2, 2.1);
     for (const x of [115, 116]) for (let y = 52; y <= 72; y++) { const i = y * W + x; if (this.t[i] === 1) { this.t[i] = 3; this.gate.push(i); } }
+    for (let x = 254; x <= 268; x++) { const i = 61 * W + x; if (this.t[i] === 1) { this.t[i] = 3; this.gate.push(i); } } // the Glade's fog: seals you in with the Gardener
     for (const x of [144, 145]) for (let y = 56; y <= 72; y++) { const i = y * W + x; if (this.t[i] === 1) { this.t[i] = 5; this.exit.push(i); } }
     this.gid = new Int8Array(W * H).fill(-1); this.gateTiles = AREA_GATES.map(() => []);
     AREA_GATES.forEach((gt, k) => {
@@ -158,6 +159,19 @@ const World = {
     for (let k = 0; k < 14; k++) this.decor.push({ x: (B.x + .5 + rand(-4, 4)) * TILE, y: (B.y + .5 + rand(-1.5, 1.5)) * TILE, k: 'debris', s: Math.random() });
     this.chunks.clear();
   },
+  // brambles that grow for a while (a Thornback's trail, the Gardener's overgrowth), cut like any other, then wither
+  tempBrambles(idxs, dur) {
+    const p = G.player, placed = [];
+    for (const i of idxs) { const x = i % this.W, y = (i / this.W) | 0; if (this.t[i] !== 1 || (p && Math.hypot(T2P(x) - p.x, T2P(y) - p.y) < p.r + 26)) continue; this.t[i] = 7; placed.push(i); }
+    if (!placed.length) return;
+    this.tmpN = (this.tmpN || 0) + 1; this.breakables.push({ id: 'tmp' + this.tmpN, tiles: placed, v: 7, temp: true, until: G.time + dur }); this.chunks.clear();
+  },
+  tickTemp(now) {
+    let any = false;
+    for (const b of this.breakables) if (b.temp && now >= b.until) { any = true; for (const j of b.tiles) if (this.t[j] === 7) this.t[j] = 1; }
+    if (any) { this.breakables = this.breakables.filter(b => !(b.temp && now >= b.until)); this.chunks.clear(); }
+  },
+  clearTemp() { for (const b of this.breakables) if (b.temp) b.until = -1; this.tickTemp(0); },
   solidPx0(x, y) { const v = this.get(Math.floor(x / TILE), Math.floor(y / TILE)); return this.wallV(v); },
 
   breakAt(tx, ty) {

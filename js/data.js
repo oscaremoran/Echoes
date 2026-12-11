@@ -44,8 +44,19 @@ const WEAPONS = {
       { w: .44, a: .14, r: .75, dmg: 22, stg: 24, st: 20, reach: 88, width: 36, lunge: 80, cancel: .55 }],
     dstrike: { w: .12, a: .14, r: .5, dmg: 30, stg: 30, st: 10, reach: 94, width: 40, lunge: 300, cancel: .35 },
     ability: { name: 'Seismic Pulse', cost: 45, w: .6, a: .12, r: .6, dmg: 34, stg: 55, st: 0, aoe: true, radius: 160, offset: 0, lunge: 0, cancel: .4, quake: true }
+  },
+  // The Verdant's weapon: weak on its own. A hit pulls the enemy in and wraps it; swap to something heavy and punish.
+  whip: {
+    key: 'whip', name: 'Whip-Blade', col: '#a8e07a', armorPen: .2, early: 1, wrap: true,
+    blurb: 'Long, weak lashes that pull an enemy in and wrap it for a moment. Swap to the Hammer and punish it.',
+    light: [
+      { w: .14, a: .08, r: .34, dmg: 5, stg: 4, st: 12, reach: 150, width: 18, lunge: 30, cancel: .1 },
+      { w: .14, a: .08, r: .4, dmg: 6, stg: 4, st: 12, reach: 150, width: 18, lunge: 30, cancel: .1 }],
+    dstrike: { w: .05, a: .1, r: .3, dmg: 7, stg: 6, st: 6, reach: 170, width: 20, lunge: 200, cancel: .15 },
+    ability: { name: 'Binding Lash', cost: 40, w: .22, a: .12, r: .45, dmg: 8, stg: 10, st: 0, reach: 270, width: 34, lunge: 0, cancel: .3, pierce: true }
   }
 };
+const WRAP = { time: 1.3, punish: 1.9, punishStg: 2.6, other: 1.2 }; // wrapped: held this long; a Hammer hit on it deals ×punish (other weapons ×other)
 
 const PISTOL = { name: 'Pulse Pistol', dmg: 9, stg: 14, speed: 950, life: .6, cd: .26, max: 24,
   chargeT: .6, overCost: 2, overDmg: 26, overStg: 20, overPoise: .5 }; // no magazine: one small pool, refilled by caches and stations
@@ -116,6 +127,51 @@ const ENEMY_DEFS = {
       { id: 'rockfall', range: 620, cd: 5, w: .9, a: .3, r: .8, dmg: 18, rockfall: { n: 6, r: 60, delay: 1.1, spread: 190 } },
       { id: 'double', range: 120, cd: 4, steps: [{ w: 1.0, a: .12, r: .35, dmg: 22, shape: 'circle', radius: 86, offset: 40, red: true, slam: true, track: 2 }, { w: .7, a: .12, r: 1.1, dmg: 22, shape: 'circle', radius: 86, offset: 40, red: true, slam: true, track: 3 }] }] }
   },
+  // ── the Verdant
+  lasher: { // a rooted vine: it can't move, so it reaches
+    name: 'Lasher', r: 15, hp: 60, poise: 26, armor: 0, speed: 0, aggro: 300, leash: 9999, xp: 70, rooted: true, pref: 0, turn: 5, ichor: '#8fd06a',
+    attacks: [
+      { id: 'whip', range: 175, cd: 1.6, w: .6, a: .1, r: .6, dmg: 13, reach: 150, arc: .5, track: 4 },
+      { id: 'snare', range: 240, min: 90, cd: 6, w: .8, a: .12, r: .9, dmg: 6, reach: 220, arc: .32, red: true, track: 3, pull: 200 }]
+  },
+  thornback: { // a charger that leaves brambles where it ran
+    name: 'Thornback', r: 19, hp: 120, poise: 60, armor: .2, speed: 82, aggro: 320, leash: 700, xp: 140, pref: 54, turn: 3.4, ichor: '#c98a4a',
+    attacks: [
+      { id: 'gore', range: 74, cd: 1.6, w: .6, a: .14, r: .7, dmg: 17, reach: 46, arc: 1.4, lunge: 220, track: 4 },
+      { id: 'charge', range: 330, min: 110, cd: 5, w: .8, a: .5, r: .9, dmg: 20, reach: 30, arc: 1.4, lunge: 620, red: true, track: 3, crash: 2.2, whiff: 1, trail: true }]
+  },
+  warden: { // guardian of the Gorge: a tree that walks
+    name: 'The Warden', r: 32, hp: 420, poise: 190, armor: .3, speed: 66, aggro: 360, leash: 520, xp: 1200, mini: true, pref: 84, turn: 2.2, ichor: '#7fb05a',
+    attacks: [
+      { id: 'slam', range: 125, cd: 3.2, w: 1.0, a: .12, r: 1.1, dmg: 20, shape: 'circle', radius: 90, offset: 44, red: true, slam: true, track: 2 },
+      { id: 'sweep', range: 110, cd: 2.4, w: .8, a: .18, r: .85, dmg: 15, reach: 100, arc: 2.4, lunge: 50, track: 3 },
+      { id: 'roots', range: 560, min: 160, cd: 7, w: .9, a: .2, r: .9, dmg: 10, rockfall: { n: 4, r: 50, delay: 1.1, spread: 190, roots: true } }],
+    phase2: { at: .5, speed: 1.35, label: 'Uprooted', attacks: [
+      { id: 'leap', range: 360, min: 140, cd: 5, w: .95, a: .4, r: 1.1, dmg: 26, red: true, leap: true, radius: 110, wave: { dmg: 13, max: 300, speed: 260 } },
+      { id: 'roots2', range: 600, min: 160, cd: 6, w: .8, a: .2, r: .7, dmg: 10, rockfall: { n: 6, r: 50, delay: 1.1, spread: 230, roots: true } }] }
+  },
+  hale: { // guardian of Camp Thornwell: what's left of its head of security
+    name: 'Commander Hale', r: 15, hp: 520, poise: 150, armor: .25, shield: true, speed: 96, aggro: 340, leash: 560, xp: 1600, mini: true, pref: 58, turn: 4, ichor: '#9fd07a',
+    attacks: [
+      { id: 'baton', range: 84, cd: 2.1, steps: [{ w: .5, a: .1, r: .15, dmg: 10, reach: 56, arc: 1.4, lunge: 150, track: 5 }, { w: .28, a: .1, r: .15, dmg: 10, reach: 56, arc: 1.4, lunge: 150, track: 5 }, { w: .36, a: .12, r: .8, dmg: 14, reach: 60, arc: 1.5, lunge: 190, track: 5 }] },
+      { id: 'bash', range: 260, min: 100, cd: 4, w: .75, a: .4, r: .9, dmg: 19, reach: 30, arc: 1.4, lunge: 600, red: true, track: 3, crash: 2, whiff: 1 },
+      { id: 'flare', range: 520, min: 120, cd: 6.5, w: .8, a: .2, r: .7, dmg: 10, rockfall: { n: 3, r: 60, delay: 1.3, spread: 120, roots: true } }],
+    phase2: { at: .5, speed: 1.4, armor: 0, breakShield: true, label: 'The overgrowth takes him', attacks: [
+      { id: 'jerk', range: 96, cd: 2.2, steps: [{ w: .8, a: .1, r: .1, dmg: 15, reach: 54, arc: 1.6, lunge: 330, track: 6 }, { w: .14, a: .1, r: .1, dmg: 15, reach: 54, arc: 1.6, lunge: 330, track: 6 }, { w: .62, a: .14, r: .8, dmg: 18, reach: 58, arc: 1.6, lunge: 360, track: 6 }] },
+      { id: 'lash', range: 220, min: 80, cd: 4.5, w: .75, a: .12, r: .9, dmg: 8, reach: 200, arc: .34, red: true, track: 3, pull: 220 }] }
+  },
+  matriarch: { // guardian of the Canopy Floor: the Lashers' mother
+    name: 'Lasher Matriarch', r: 34, hp: 520, poise: 210, armor: .2, speed: 0, aggro: 380, leash: 9999, xp: 2000, mini: true, rooted: true, pref: 0, turn: 2.6, ichor: '#8fd06a',
+    attacks: [
+      { id: 'lash2', range: 230, cd: 2.8, steps: [{ w: .8, a: .1, r: .25, dmg: 12, reach: 190, arc: .45, track: 4 }, { w: .45, a: .1, r: .9, dmg: 12, reach: 190, arc: .45, track: 4 }] },
+      { id: 'snare', range: 290, min: 90, cd: 6, w: .85, a: .12, r: .9, dmg: 6, reach: 260, arc: .32, red: true, track: 3, pull: 240 },
+      { id: 'brood', range: 600, cd: 9, w: .9, a: .1, r: .6, dmg: 0, summon: { type: 'lasher', n: 1, cap: 2, near: true } },
+      { id: 'burrow', range: 420, min: 160, cd: 7, w: 1.1, a: .45, r: 1.1, dmg: 24, red: true, leap: true, radius: 110, wave: { dmg: 12, max: 280, speed: 250 } }],
+    phase2: { at: .5, speed: 1, label: 'The Matriarch screams', attacks: [
+      { id: 'brood2', range: 600, cd: 8, w: .8, a: .1, r: .6, dmg: 0, summon: { type: 'lasher', n: 2, cap: 3, near: true } },
+      { id: 'roots', range: 600, cd: 6, w: .8, a: .2, r: .7, dmg: 10, rockfall: { n: 5, r: 52, delay: 1.1, spread: 220, roots: true } }] }
+  },
+  gardener: { name: 'The Gardener', r: 22, hp: 1500, poise: 200, armor: 0, speed: 230, aggro: 99999, leash: 99999, xp: 4000, turn: 9, boss: true, ichor: '#f2b8e0', attacks: [] },
   excavator: { name: 'The Excavator', r: 46, hp: 1450, poise: 170, armor: .3, speed: 92, aggro: 99999, leash: 99999, xp: 3000, turn: 1.7, boss: true, ichor: '#ff9a3c', attacks: [] }
 };
 
@@ -162,7 +218,10 @@ const perkReq = p => PERKS.find(q => q.branch === p.branch && q.tier === p.tier 
 const AREA_GATES = [
   { region: 'Dust Flats', row: { y: 42, x0: 50, x1: 68 }, label: 'north' },
   { region: 'Relay Outpost Kestrel', col: { x: 84, y0: 16, y1: 32 }, label: 'east' },
-  { region: 'Open-Cut Quarry', row: { y: 43, x0: 98, x1: 112 }, label: 'down into the shaft' }
+  { region: 'Open-Cut Quarry', row: { y: 43, x0: 98, x1: 112 }, label: 'down into the shaft' },
+  { region: 'The Gorge', row: { y: 50, x0: 184, x1: 196 }, label: 'north to Thornwell' },
+  { region: 'Camp Thornwell', col: { x: 224, y0: 25, y1: 37 }, label: 'east, into the canopy' },
+  { region: 'The Canopy Floor', row: { y: 55, x0: 248, x1: 266 }, label: 'down to the Glade' }
 ];
 const STATIONS = [
   { id: 'crash', name: 'Crash Site', x: 19, y: 72 },
@@ -177,7 +236,11 @@ const SPAWNS = [
   ['swarmer', 48, 64], ['swarmer', 50, 66], ['swarmer', 52, 63], ['stalker', 61, 55], ['spitter', 64, 62], ['swarmer', 45, 55], ['swarmer', 62, 67], ['mother', 60, 50],
   ['swarmer', 25, 44], ['swarmer', 27, 40],
   ['spitter', 54, 14], ['spitter', 66, 17], ['swarmer', 62, 20], ['swarmer', 64, 21], ['stalker', 68, 30], ['stalker', 74, 20], ['captain', 77, 24], ['swarmer', 48, 24],
-  ['alpha', 104, 36], ['stalker', 108, 18], ['stalker', 95, 31], ['swarmer', 96, 24], ['swarmer', 99, 31], ['spitter', 109, 26], ['swarmer', 93, 18], ['swarmer', 95, 21]
+  ['alpha', 104, 36], ['stalker', 108, 18], ['stalker', 95, 31], ['swarmer', 96, 24], ['swarmer', 99, 31], ['spitter', 109, 26], ['swarmer', 93, 18], ['swarmer', 95, 21],
+  // ── the Verdant
+  ['lasher', 165, 74], ['swarmer', 171, 72], ['swarmer', 172, 76], ['thornback', 174, 74], ['lasher', 178, 72], ['stalker', 183, 67], ['thornback', 185, 72], ['lasher', 181, 65], ['spitter', 189, 60], ['warden', 190, 57],
+  ['thornback', 196, 28], ['stalker', 199, 34], ['spitter', 204, 30], ['spitter', 211, 24], ['lasher', 209, 33], ['swarmer', 200, 42], ['swarmer', 202, 44], ['thornback', 215, 28], ['stalker', 219, 40], ['lasher', 192, 24], ['hale', 208, 39],
+  ['lasher', 236, 26], ['stalker', 244, 32], ['thornback', 254, 20], ['lasher', 260, 17], ['spitter', 266, 34], ['stalker', 260, 44], ['lasher', 240, 36], ['swarmer', 248, 42], ['swarmer', 250, 46], ['thornback', 246, 48], ['matriarch', 254, 46]
 ];
 
 // ── Story: THE BIG SCORE. You're a claim-jumper after the Excavator's core, a fortune under Halvorsen Deepworks' abandoned dig.
@@ -195,11 +258,17 @@ const RADIO = {
   coils: ['Yeah, I pulled the coils. Can’t have you calling for a ride. Nothing personal.'],
   quarry: ['Reyes says hi. …He’s busy. He says hi though.'],
   alpha: ['You saw that one. …Don’t.'], // only if you watched Reyes's last-cam in the quarry
-  shaft: ['Going down. If I don’t come back up, the core’s yours. If I do, it’s mine. Fair?', '[static]'],
+  shaft: ['Going down. If I don’t come back up, the core’s yours. If I do, it’s mine. Fair?'],
   boss: ['Hey. Claim-jumper. I’m under the rocks on your left. Don’t look at me. Look at the giant drill.'],
   boss2: ['It vents when it hits the wall! Hit the glowy bit!'],
   boss3: ['Rocks! Why is it always rocks!'],
   bossDeath: ['Get up. Please. I can’t reach the core from here.'],
+  // the Verdant: partners now. He's wry, he's useful, and he's never quite where he said he'd be.
+  warden: ['Was that the big tree? I heard it from the river. Did it… walk?', 'Don’t answer that. I don’t want to know.'],
+  thornwell: ['That’s Camp Thornwell. Halvorsen’s science team. They stopped answering a month ago.', 'If you see anybody, don’t wave.'],
+  whip: ['A Thornwell whip-blade. Crack it, grab something, then hit it with something heavy.', 'Ask me how I know.'],
+  hale: ['…That was Hale. Head of security. He sold me a crate of flares once.', 'Decent guy. Let’s keep moving.'],
+  canopy: ['It’s dark under there. Keep your back to a tree.', 'That’s what I’m doing. It’s not helping.'],
   taunts: ['That looked like it hurt.', 'Take your time. I’m not.', 'You know you can dodge, right?', 'Still alive? Huh. Persistent.']
 };
 
@@ -247,6 +316,47 @@ const SCENES = {
   }
 };
 
+SCENES.warden = {
+  name: 'Survey team’s last-cam', src: 'Helmet recorder · Camp Thornwell', region: 'The Gorge', cam: [189, 57.5], dur: 10.5,
+  actors: {
+    a: { k: 'human', keys: [[0, 185.5, 61], [3, 187.6, 59.4]], to: 8.3, look: [[0, null], [3, 'w']] },
+    b: { k: 'human', keys: [[0, 184.5, 60], [3.2, 186.6, 58.4], [7.4, 186.6, 58.4], [8.4, 185, 60]], to: 9, look: [[0, null], [3.2, 'w'], [7.4, null]] },
+    w: { k: 'warden', keys: [[0, 190, 55]], look: [[0, null], [6.6, 'a']] }
+  },
+  fx: [[7.9, 'slam', 'w'], [8.2, 'burst', 'a'], [8.9, 'burst', 'b'], [9.3, 'static']],
+  lines: [[0.3, 'SURVEYOR', 'Three days it’s stood here. Hasn’t moved. Just faces the plateau.'], [3.2, 'SURVEYOR 2', 'Like it’s waiting for somebody.'],
+    [5.2, 'SURVEYOR', 'Get a bark sample. Quick.'], [7, 'SURVEYOR 2', '…It’s looking at us now.']]
+};
+SCENES.hale = {
+  name: 'Commander Hale’s last-cam', src: 'Helmet recorder · Camp Thornwell', region: 'Camp Thornwell', cam: [196, 33], dur: 13,
+  actors: {
+    hale: { k: 'human', keys: [[0, 195, 33]], look: [[0, 't1'], [1.2, null], [5.5, 's2'], [10.4, 't1']] },
+    t1: { k: 'human', keys: [[0, 196, 34.5], [1, 194.5, 35], [4.5, 186, 40]], to: 4.6 },
+    t2: { k: 'human', keys: [[0, 197, 31.5], [1.4, 195.5, 31], [4.5, 186, 37]], to: 4.6 },
+    s1: { k: 'swarmer', keys: [[0, 206, 30], [5, 206, 30], [6.6, 197.4, 32.3]], look: [[0, 'hale']] },
+    s2: { k: 'stalker', keys: [[0, 207, 36], [5.2, 207, 36], [7, 197.2, 34.4]], look: [[0, 'hale']] },
+    s3: { k: 'swarmer', keys: [[0, 205, 33], [5.4, 205, 33], [7.2, 196.9, 33.6]], look: [[0, 'hale']] },
+    l1: { k: 'lasher', keys: [[0, 194, 31.6]], from: 8.2, rise: true, look: [[0, 'hale']] }
+  },
+  fx: [[12.2, 'static']],
+  lines: [[0.3, 'HALE', 'Fall back to the lab. All of you. Go.'], [2.2, 'TECH', 'Commander, there’s too many—'], [3.6, 'HALE', 'I said go. I’ll hold the line.'],
+    [7.4, 'HALE', '…Huh. They’re not biting.'], [9.8, 'HALE', 'It doesn’t hurt. Tell them it doesn’t hurt.']]
+};
+// ── The Verdant's story beats (js/verdant.js)
+const VERDANT = {
+  split: ['End of the plateau. The fragment says the next one’s down there somewhere.', 'You take the gorge, I’ll take the river. Whoever finds it first, shares.', '…Probably.'],
+  rescue: ['Don’t thank me. Seriously, don’t. It’s weird.', 'The fragment’s past this thing, down in the clearing. I’ll scout ahead.'],
+  glade: ['Good news: I found the fragment. It’s inside the Gardener.', 'Bad news: it’s noticed us.', 'Stay off its line. I’ll call its moves from here.'],
+  calls: {
+    combo: ['Here it comes!', 'Watch the blade!', 'It’s dancing again!'], dash: ['Off the line!', 'Line! Move!'], petal: ['Find a gap!', 'Petals — find a gap!'],
+    open: ['Now! It’s open!', 'Hit it!'], phase2: ['It’s blooming. That can’t be good.'], phase3: ['The trees are closing in!']
+  },
+  ending: ['Two of five. Halvorsen’s going to be thrilled.', 'You hold this one. Shows trust. …I’ll hold the next one.'],
+  endOpen: 'Two fragments now: two fifths of a map to something Halvorsen wants very badly.',
+  endDeal: 'Vance hasn’t turned on you yet. He keeps saying “yet” like it’s a joke.',
+  endClose: 'The Foundry waits. So does Halvorsen.'
+};
+
 // Relay K-7, Kestrel's automated maintenance terminal. Vance pulled its coils; bring them back for the survey map and an injector.
 const RELAY_TEXT = {
   first: ['RELAY K-7 · COILS REMOVED BY HAND. 0 OF 3 SERVICEABLE.', 'SPARE COILS LOGGED AT: DUST FLATS SUPPLY CACHE · QUARRY TOOL SHED · SHAFT LIFT STATION.'],
@@ -260,11 +370,8 @@ const TUNNEL = { vance: [95, 64], laugh: 'Ha! Ha ha ha!', line: ['Too slow, clai
 const VANCE_SPOT = { x: 121, y: 57 };
 // The ending: the confrontation after the Excavator falls (he talks you into splitting it) and the end screen
 const ENDING = {
-  confront: ['[The Excavator crashes down. Its core rolls to your feet. Vance drags himself out of the rubble with his pistol up.]',
-    'So. Here’s the thing.',
-    '[The core cracks. Inside is a sliver of etched metal: a map fragment, one of five. It points into the Verdant.]',
-    '…Halvorsen’s paying for all five. Of course he is.'],
-  reply: ['Fifty-fifty. Partners. Don’t make it weird.', '[He doesn’t holster the pistol. You don’t turn your back on him.]'],
+  confront: ['So. Here’s the thing.', 'That core’s cracked. There’s a map in it. One piece of five, and it points into the Verdant.', '…And Halvorsen’s paying for all five. Of course he is.'],
+  reply: ['Fifty-fifty. Partners. Don’t make it weird.'],
   open: 'The Excavator Core is in your pack. Inside it is one fifth of a map.',
   deal: 'Vance limps after you to the blast door, already arguing about what fifty-fifty means. He never holsters the pistol. Neither do you.',
   close: 'The Verdant waits. So does Halvorsen.'
@@ -284,7 +391,14 @@ const PICKUPS = [
   // relay coils for Kestrel's relay terminal (js/story.js): one per area along the way
   { id: 'coil1', kind: 'coil', x: 60, y: 70 },
   { id: 'coil2', kind: 'coil', x: 109, y: 25 },
-  { id: 'coil3', kind: 'coil', x: 106, y: 49 }
+  { id: 'coil3', kind: 'coil', x: 106, y: 49 },
+  // the Verdant
+  { id: 'whip', kind: 'weapon', w: 'whip', x: 203, y: 23 }, // in Thornwell's lab
+  { id: 'vigor3', kind: 'vigor', x: 190, y: 84 }, // the Gorge's bramble nook
+  { id: 'inj3', kind: 'injector', x: 231, y: 12 }, // the canopy's hidden hollow
+  { id: 'ammo4', kind: 'ammo', n: 16, x: 180, y: 75 },
+  { id: 'ammo5', kind: 'ammo', n: 16, x: 183, y: 23 },
+  { id: 'ammo6', kind: 'ammo', n: 16, x: 262, y: 38 }
 ];
 
 // Tutorial markings painted on the ground near the crash site

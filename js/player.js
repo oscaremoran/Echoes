@@ -1,13 +1,13 @@
 'use strict';
 // ── The player: movement, stamina, dodge, weapon chains, firearm, healing
 class Player {
-  static BLADE = { monoblade: 56, daggers: 28, hammer: 54 }; // drawn weapon length, so a thrust's reach and its picture agree
+  static BLADE = { monoblade: 56, daggers: 28, hammer: 54, whip: 34 }; // drawn weapon length, so a thrust's reach and its picture agree
   constructor(x, y) {
     this.x = x; this.y = y; this.r = 12; this.vx = 0; this.vy = 0; this.face = -Math.PI / 2; this.aim = this.face;
     this.state = 'free'; this.t = 0; this.hp = this.maxHp; this.st = this.maxSt; this.res = 0;
     this.stDelay = 0; this.exhaust = 0; this.iframe = false; this.iframeT = 0; this.hyper = false;
     this.combo = 0; this.comboT = 0; this.comboIdx = 0; this.atk = null; this.hitSet = null; this.charge = 0; this.chargeHold = false;
-    this.fireCd = 0; this.slowT = 0; this.flash = 0;
+    this.fireCd = 0; this.slowT = 0; this.flash = 0; this.held = false;
     this.lock = null; this.dodgeDir = 0; this.walk = 0; this.activeFired = false; this.mv = { x: 0, y: 0, l: 0 }; this.closeCall = 0; this.isCounter = false; this.frenzyT = 0; this.shotHold = null;
   }
   get maxHp() { return PLAYER.hp + G.save.lv.vit * PLAYER.hpPerVit + (G.save.vigor || 0) * PLAYER.vigorHp; }
@@ -43,6 +43,7 @@ class Player {
     let tv = null;
     switch (this.state) {
       case 'free': {
+        if (this.held) { tv = { x: 0, y: 0 }; Input.clear(); break; } // held fast by the Matriarch's vines (a scripted moment)
         if (this.actions()) break;
         let sp = PLAYER.speed; // no sprint: base movement is fast
         if (this.slowT > 0) sp *= .6;
@@ -220,6 +221,7 @@ class Player {
       const blow = { dmg: a.dmg * this.strMul * cm * ctr * (marked ? 1.5 : 1), stg: a.stg * cm * (this.isCounter ? 1.5 : 1) + (marked ? e.d.poise * .35 : 0), kinetic: !!W.kinetic, pen: W.armorPen, from: this, fast: !!W.fast, backstab: !!a.rift };
       if (marked) { e.markT = 0; G.num(e.x, e.y - e.r - 40, 'Marked', '#ffd27a'); G.ring(e.x, e.y, e.r + 12, '#ffd27a'); }
       e.takeHit(blow);
+      if (W.wrap && !e.dead) G.wrap(e);
       if (this.isCounter && G.perk('echo')) G.echoes.push({ t: .3, e, x: this.x, y: this.y, face: this.face, w: this.wkey, reach: a.reach || 60, hit: Object.assign({}, blow, { from: { x: this.x, y: this.y } }) });
       this.res = Math.min(100, this.res + (a.kind === 'light' ? 3 : 6) + (this.isCounter ? 12 : 0));
       if (this.isCounter) {
@@ -337,6 +339,10 @@ class Player {
     if (this.state === 'finisher') return { ext: this.finExt(), len: 1, lead: 0 };
     if (this.state !== 'attack' || !a) return { ext: 0, len: 1, lead };
     const T = this.t, act = a.w + a.a;
+    if (W.key === 'whip') { // the lash: coiled back in the wind-up, cracked out to full reach, then reeled in
+      const wk = T < a.w ? 0 : T < act ? Math.min(1, (T - a.w) / (a.a * .6)) : Math.max(0, 1 - (T - act) / (a.r * .6));
+      return { ext: T < a.w ? -5 * T / a.w : 0, len: 1, lead, wk, reach: a.reach };
+    }
     if (a.aoe) {
       if (T < a.w) { const k = T / a.w; return { ext: -4 * k, len: lerp(1, .38, k), lead }; }
       if (T < act) { const k = Math.min(1, (T - a.w) / (a.a * .4)); return { ext: 6 * k, len: lerp(.38, 1.12, k), lead }; }
@@ -392,6 +398,14 @@ class Player {
         armTo(y, 6 + e); g.save(); g.translate(e, y);
         g.fillStyle = '#4a3f52'; g.fillRect(3, -1.5, 6, 3); g.fillStyle = W.col; g.beginPath(); g.moveTo(9, -2); g.lineTo(28, 0); g.lineTo(9, 2); g.fill(); g.restore();
       }
+    } else if (W.key === 'whip') { // a hilt, and a segmented green blade that cracks out to the lash's full reach
+      armTo(0, 8 + ext); g.translate(ext, 0);
+      g.fillStyle = '#231a16'; g.fillRect(5, -3, 11, 6); g.fillStyle = '#6a8a4a'; g.fillRect(6, -2, 9, 4);
+      const L = 18 + (pose.wk || 0) * ((pose.reach || 150) - 34), n = Math.max(3, Math.round(L / 9));
+      g.strokeStyle = '#2a3a1e'; g.lineWidth = 4; g.lineCap = 'round'; g.beginPath(); g.moveTo(16, 0);
+      for (let i = 1; i <= n; i++) { const k = i / n; g.lineTo(16 + L * k, Math.sin(k * 6 + G.time * 20) * 3 * (pose.wk || 0) * (1 - k)); } g.stroke();
+      g.strokeStyle = W.col; g.lineWidth = 2; g.stroke(); g.lineCap = 'butt';
+      g.fillStyle = '#e8f8d0'; g.beginPath(); g.moveTo(16 + L, -3); g.lineTo(16 + L + 8, 0); g.lineTo(16 + L, 3); g.fill();
     } else {
       armTo(0, 8 + ext * len); g.translate(ext, 0); g.scale(len, 1 + (1 - Math.min(1, len)) * .6); // foreshortened when lifted overhead
       g.fillStyle = '#231a16'; g.fillRect(5, -3, 37, 6); // the haft: dark outline, light wood, so it reads on any ground

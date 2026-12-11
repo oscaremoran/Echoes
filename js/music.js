@@ -12,6 +12,9 @@ const Music = {
     boss: { root: 48, bpm: 140, prog: [[0, 3, 7], [1, 5, 8], [0, 3, 7], [8, 12, 15]], wave: 'sawtooth', cut: 1400, swing: 0, boss: true },
     verdant: { root: 52, bpm: 116, prog: [[0, 4, 7], [2, 6, 9], [7, 11, 14], [4, 7, 11]], wave: 'triangle', cut: 1800, swing: .1, bell: true },
     canopy: { root: 47, bpm: 100, prog: [[0, 4, 7], [2, 6, 9], [9, 12, 16], [7, 11, 14]], wave: 'sine', cut: 1100, swing: .08, drip: true },
+    gardener1: { root: 51, bpm: 120, prog: [[0, 3, 7], [5, 8, 12], [3, 7, 10], [7, 10, 14]], wave: 'triangle', cut: 1700, swing: 0, boss: true, bell: true },
+    gardener2: { root: 51, bpm: 132, prog: [[0, 3, 7], [5, 8, 12], [8, 12, 15], [7, 10, 14]], wave: 'square', cut: 1800, swing: 0, boss: true, bell: true },
+    gardener3: { root: 53, bpm: 144, prog: [[0, 3, 7], [1, 5, 8], [5, 8, 12], [7, 10, 14]], wave: 'sawtooth', cut: 1900, swing: 0, boss: true, bell: true },
     calm: { root: 55, bpm: 108, prog: [[0, 4, 7], [9, 12, 16], [5, 9, 12], [7, 11, 14]], wave: 'triangle', cut: 1600, swing: .08 }
   },
   ARP: [0, 1, 2, 1, 0, 2, 1, 2],
@@ -28,6 +31,11 @@ const Music = {
     const n = c.sampleRate; this.noiseBuf = c.createBuffer(1, n, c.sampleRate); const ch = this.noiseBuf.getChannelData(0); for (let i = 0; i < n; i++) ch[i] = Math.random() * 2 - 1;
     this.timer = setInterval(() => this.tick(), 50);
   },
+  // seconds until the next beat, if the music is playing at this tempo (the Gardener strikes on it)
+  beatIn(bpm) {
+    const L = this.layer; if (!this.ctx || !L || L.M.bpm !== bpm) return null;
+    const b = 60 / bpm, ph = (this.ctx.currentTime - L.t0) / b; return (Math.ceil(ph + 1e-6) - ph) * b;
+  },
   setVolume(v) { this.vol = v; Sfx.setVolume(v); try { localStorage.setItem('echoes-music-vol', v); } catch (e) { } if (this.out) this.out.gain.setTargetAtTime(v * .8, this.ctx.currentTime, .1); },
 
   set(mood) {
@@ -42,7 +50,7 @@ const Music = {
     const f = c.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = M.cut * .6; f.connect(L.padG);
     const pg = c.createGain(); pg.gain.value = .012; pg.connect(f);
     for (let i = 0; i < 3; i++) for (const det of [-8, 8]) { const o = c.createOscillator(); o.type = 'sawtooth'; o.detune.value = det; o.frequency.value = this.hz(M.root + M.prog[0][i]); o.connect(pg); o.start(); L.pads.push(o); }
-    this.layer = L; this.step = 0; this.next = t + .15;
+    this.layer = L; this.step = 0; this.next = t + .15; L.t0 = this.next;
   },
 
   voice(dest, m, t, dur, type, v, cut) {
@@ -95,7 +103,7 @@ const Music = {
     if (!this.ctx) return;
     let mood = 'frontier';
     const r = G.region && G.region.name;
-    if (G.bossActive) mood = 'boss';
+    if (G.bossActive) mood = G.boss && G.boss.type === 'gardener' ? 'gardener' + G.boss.phase : 'boss';
     else if (G.save && G.save.bossDead && (r === 'The Deep Bore' || r === 'Excavation Shaft')) mood = 'calm';
     else if (r === 'Relay Outpost Kestrel') mood = 'outpost';
     else if (r === 'The Canopy Floor' || r === 'The Glade') mood = 'canopy';
@@ -105,7 +113,7 @@ const Music = {
     this.set(mood);
     const L = this.layer; if (!L) return;
     const t = this.ctx.currentTime, p = G.player;
-    if (p && G.enemies.some(e => !e.dead && !e.d.boss && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 650)) this.combatUntil = t + 3;
+    if (p && G.enemies.some(e => !e.dead && !e.dormant && !e.d.boss && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 650)) this.combatUntil = t + 3;
     const drums = L.M.boss ? 1 : t < this.combatUntil ? .85 : 0;
     if (L.drumT !== drums) { L.drumT = drums; L.drums.gain.setTargetAtTime(drums, t, drums ? .15 : 1.2); }
     const duck = G.dying ? .25 : 1;

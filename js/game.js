@@ -77,7 +77,7 @@ Object.assign(G, {
     this.cam.x = this.player.x; this.cam.y = this.player.y; this.hpTrail = this.player.hp;
     this.bossSealed = false; this.bossActive = false; this.dying = false; this.ended = false; this.region = null;
     this.parts = []; this.nums = []; this.rings = []; this.decals = []; this.ghosts = []; this.toasts = []; this.tipQ = []; this.hudTip = null;
-    this.respawnEnemies(); this.running = true; Story.reset(); this.fadeIn = 0;
+    this.respawnEnemies(); this.running = true; Story.reset(); VStory.reset(); this.fadeIn = 0;
     if (!save) Intro.start();
     this.persist();
   },
@@ -93,8 +93,9 @@ Object.assign(G, {
       if (mini) { this.pendingMinis.push({ t, x, y, i }); return; }
       this.enemies.push(this.makeEnemy(t, x, y, i));
     });
-    this.boss = null;
+    this.boss = null; World.clearTemp();
     if (!this.save.bossDead) { this.boss = new Excavator(T2P(130), T2P(64)); this.enemies.push(this.boss); }
+    else if (!this.save.gardenerDead) { this.boss = new Gardener(T2P(GLADE.x), T2P(GLADE.y)); this.enemies.push(this.boss); }
     this.projs = []; this.waves = []; this.echoes = []; this.decoy = null;
     if (this.player) this.player.lock = null;
   },
@@ -182,7 +183,7 @@ Object.assign(G, {
     for (let i = 0; i < spec.n; i++) {
       let x = target.x, y = target.y;
       if (i > 0) for (let k = 0; k < 8; k++) { const a = rand(0, TAU), d = rand(spec.r * 1.2, spec.spread); x = target.x + Math.cos(a) * d; y = target.y + Math.sin(a) * d; if (!World.solidPx(x, y) && this.hazards.every(h => Math.hypot(h.x - x, h.y - y) > spec.r * 1.4)) break; }
-      this.hazards.push({ x, y, r: spec.r, t: -i * .12, delay: spec.delay, dmg, owner });
+      this.hazards.push({ x, y, r: spec.r, t: -i * .12, delay: spec.delay, dmg, owner, root: spec.roots }); // root: vines rise instead of a rock falling (looks only)
     }
   },
 
@@ -190,22 +191,40 @@ Object.assign(G, {
   hitPlayer(src, info) {
     const p = this.player; if (p.state === 'dead' || this.dying) return 'none';
     if (p.iframe) return 'dodged'; // only finishers and abilities grant invulnerability; dodging does not
-    p.hurt(info.dmg, info.from || src, info.kb || 220);
+    p.hurt(info.dmg, info.from || src, info.kb ?? 220);
     this.noteHit(src);
     return 'hit';
   },
+  // a snare: the vine drags you toward whatever threw it
+  snare(e, s) {
+    const p = this.player, a = angTo(p, e), d = dist(p, e), pull = Math.min(s.pull, Math.max(0, d - e.r - p.r - 30));
+    p.vx = Math.cos(a) * pull * 4; p.vy = Math.sin(a) * pull * 4; World.move(p, Math.cos(a) * pull * .6, Math.sin(a) * pull * .6);
+    this.num(p.x, p.y - 34, 'Snared', '#a8e07a');
+  },
+  // the Whip-Blade: a hit pulls the enemy in and wraps it (heavy ones are only slowed)
+  wrap(e) {
+    if (e.dead || e.dormant) return; const p = this.player, heavy = e.d.boss || e.d.mini;
+    e.boundT = WRAP.time;
+    if (!heavy) {
+      if (!e.d.rooted) { const a = angTo(e, p), d = dist(e, p), pull = Math.max(0, d - e.r - p.r - 34); World.move(e, Math.cos(a) * pull * .85, Math.sin(a) * pull * .85); }
+      e.atk = null; e.state = 'wrapped'; e.t = 0; e.vx = e.vy = 0;
+    }
+    this.num(e.x, e.y - e.r - 22, heavy ? 'Bound' : 'Wrapped', '#a8e07a');
+    this.toastOnce('wrap', 'Wrapped! Swap to the Impact Hammer (X) and hit it while it’s held — a Punish.');
+  },
 
   // What hit you, shown for a moment: the attack's zone lights up and a label names it
-  ATK_NAMES: { bite: 'Bite', slash: 'Slash', pounce: 'Pounce', flurry: 'Flurry', strike: 'Strike', bash: 'Shield bash', frenzy: 'Frenzy', slam: 'Slam', sweep: 'Sweep', leap: 'Leap', spray: 'Spray', spray5: 'Spray', crush: 'Crush', burrow: 'Burrow', cleave: 'Cleave', charge: 'Charge', quake: 'Quake', double: 'Double slam', stomp: 'Stomp', spin: 'Drill spin', discharge: 'Discharge' },
+  ATK_NAMES: { combo: 'Cut', dash: 'Dash-cut', petal: 'Petals', mark: 'Lunge', whip: 'Whip', snare: 'Snare', gore: 'Gore', baton: 'Baton', flare: 'Flare', jerk: 'Lunge', lash: 'Lash', lash2: 'Lash', brood: 'Brood', brood2: 'Brood', burrow: 'Burrow', roots: 'Roots', roots2: 'Roots', drop: 'Drop', bite: 'Bite', slash: 'Slash', pounce: 'Pounce', flurry: 'Flurry', strike: 'Strike', bash: 'Shield bash', frenzy: 'Frenzy', slam: 'Slam', sweep: 'Sweep', leap: 'Leap', spray: 'Spray', spray5: 'Spray', crush: 'Crush', burrow: 'Burrow', cleave: 'Cleave', charge: 'Charge', quake: 'Quake', double: 'Double slam', stomp: 'Stomp', spin: 'Drill spin', discharge: 'Discharge' },
   noteHit(src) {
     let label = 'Hit', zone = null, from = src;
-    if (src instanceof Enemy) {
+    if (src && src.label) label = src.label;
+    else if (src instanceof Enemy) {
       const id = src.atk ? src.atk.id : '', s = src.steps && src.steps[src.step];
-      label = `${src.d.name} · ${this.ATK_NAMES[id] || id || 'body'}`;
+      label = `${src.name} · ${this.ATK_NAMES[id] || id || 'body'}`;
       if (s && !s.special) zone = src.zoneFlash && G.time < src.zoneFlash.until + .1 ? src.zoneFlash.z : src.zoneOf(s);
       else if (s && s.special === 'spin') zone = { kind: 'circle', cx: src.x, cy: src.y, R: src.r + 62 };
     } else if (src && src.owner === 'e') { const e = src.src; label = e && e.d ? `${e.d.name} · ${e.d.boss ? 'Discharge shard' : 'Spit'}` : 'Projectile'; }
-    else if (src && src.delay !== undefined) { label = 'Falling rock'; zone = { kind: 'circle', cx: src.x, cy: src.y, R: src.r }; }
+    else if (src && src.delay !== undefined) { label = src.root ? 'Roots' : 'Falling rock'; zone = { kind: 'circle', cx: src.x, cy: src.y, R: src.r }; }
     else if (src && src.max !== undefined) label = src.gaps ? 'Shockwave · stand in a gap' : 'Shockwave';
     this.lastHit = { label, zone, x: from.x, y: from.y, t: 1.1 };
   },
@@ -231,11 +250,11 @@ Object.assign(G, {
 
   breakWall(tx, ty) {
     const b = World.breakAt(tx, ty); if (!b) return;
-    this.save.broken[b.id] = true; this.persist();
+    if (!b.temp) { this.save.broken[b.id] = true; this.persist(); }
     Sfx.play('break'); this.shake(10);
     const br = b.v === 7;
     for (const i of b.tiles) { const x = T2P(i % World.W), y = T2P(Math.floor(i / World.W)); this.burst(x, y, 8, br ? '#5f8f4a' : '#8a6a50', 220, 4, .8); }
-    this.toast(br ? 'You hack through the brambles' : 'The rock gives way — a hidden passage', 2.6);
+    if (!b.temp) this.toast(br ? 'You hack through the brambles' : 'The rock gives way — a hidden passage', 2.6);
   },
 
   canTakePerk(P) { const S = this.save, r = perkReq(P); return !S.perks[P.id] && S.sp > 0 && (!r || !!S.perks[r.id]); },
@@ -339,13 +358,20 @@ Object.assign(G, {
     const S = this.save, st = STATIONS.find(s => s.id === S.station) || STATIONS[0], p = new Player(T2P(st.x), T2P(st.y) + 40);
     p.res = 0; this.player = p; S.inj = S.maxInj; S.ammo = Math.max(S.ammo, this.ammoMax()); this.hazards = [];
     this.bossSealed = false; this.bossActive = false; this.dying = false;
-    this.respawnEnemies(); this.cam.x = p.x; this.cam.y = p.y; this.hpTrail = p.hp; this.persist(); Story.onRespawn();
+    this.respawnEnemies(); this.cam.x = p.x; this.cam.y = p.y; this.hpTrail = p.hp; this.persist(); Story.onRespawn(); VStory.onRespawn();
     if (this.lostDrop) this.toast('Your earlier unrecovered experience is gone', 3);
     if (S.drop) this.toast(`${S.drop.amt} experience waits where you fell`, 3.5);
   },
   startBoss() {
     this.bossActive = true; this.bossSealed = true; this.boss.wake();
+    if (this.boss.type === 'gardener') { this.banner = { t: 0, title: 'The Gardener', sub: 'Thornwell’s name for it — Region 2' }; return; }
     this.banner = { t: 0, title: 'The Excavator', sub: 'Autonomous mining rig — Region 1' }; Story.onBoss(1);
+  },
+  onGardenerDead() {
+    const S = this.save; S.gardenerDead = true; S.xp += this.boss.d.xp; S.sp = (S.sp || 0) + 1;
+    this.bossSealed = false; this.bossActive = false; World.clearTemp();
+    this.banner = { t: 0, title: 'The Gardener falls', sub: 'Acquired: the second map fragment · 4000 experience · skill point earned' }; this.perkPending = 2.4;
+    this.persist(); setTimeout(() => VStory.ending(), 2200);
   },
   onBossDead() {
     const S = this.save; S.bossDead = true; S.core = true; S.xp += this.boss.d.xp;
@@ -385,8 +411,9 @@ Object.assign(G, {
     if (this.dying) { this.deathT += rdt; if (this.deathT > 2.8) this.respawn(); }
     // the skill tree waits until the talking is done
     if (this.perkPending > 0 && !this.dying && !Story.busy()) { this.perkPending -= rdt; if (this.perkPending <= 0) UI.skillTree(); }
+    else if (this.endPending && this.perkPending <= 0 && !this.dying) { const r = this.endPending; this.endPending = null; UI.end(r); }
     if (dt > 0) {
-      p.update(dt); this.regen(dt);
+      p.update(dt); this.regen(dt); World.tickTemp(this.time);
       for (const e of this.enemies) if (e.d.boss || e.state !== 'idle' || (Math.abs(e.x - p.x) < 1200 && Math.abs(e.y - p.y) < 900)) e.update(dt);
       this.enemies = this.enemies.filter(e => !e.dead || e.d.boss || e.deadT < 1.3);
       this.separate();
@@ -397,7 +424,7 @@ Object.assign(G, {
         if (ec.t <= 0 && !ec.done) { ec.done = true; if (!ec.e.dead) { ec.e.takeHit(ec.hit); this.num(ec.e.x, ec.e.y - ec.e.r - 40, 'Echo', '#7ff7e4'); this.ring(ec.e.x, ec.e.y, ec.e.r + 14, '#7ff7e4'); Sfx.play('core'); } }
       }
       this.echoes = this.echoes.filter(ec => ec.t > -.2);
-      this.triggers(); Story.update(dt); this.checkReveals(dt);
+      this.triggers(); Story.update(dt); VStory.update(dt); this.checkReveals(dt);
       if ((this.revealT -= dt) <= 0) { this.revealT = .2; this.reveal(p.x, p.y); }
     }
     for (const q of this.parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.vx *= Math.exp(-4 * dt); q.vy *= Math.exp(-4 * dt); q.life -= dt; }
@@ -484,7 +511,7 @@ Object.assign(G, {
       if (h.t >= h.delay && !h.done) {
         h.done = true; const d = Math.hypot(p.x - h.x, p.y - h.y);
         if (d <= h.r + p.r * .4) this.hitPlayer(h, { dmg: h.dmg, kb: 240, from: h }); else if (d <= h.r + 50) this.nearMiss();
-        this.burst(h.x, h.y, 14, '#8a6a50', 200, 4, .6); if (d < 600) { this.shake(4); Sfx.play('hit'); }
+        this.burst(h.x, h.y, 14, h.root ? '#7fb05a' : '#8a6a50', 200, 4, .6); if (d < 600) { this.shake(4); Sfx.play('hit'); }
       }
     }
     this.hazards = this.hazards.filter(h => h.t < h.delay + .15);
@@ -523,6 +550,7 @@ Object.assign(G, {
     }
     // boss arena
     if (this.boss && !this.bossActive && !S.bossDead && tx > 118.5 && Math.hypot(tx - 130, ty - 64) < 11) this.startBoss();
+    if (this.boss && this.boss.type === 'gardener' && !this.bossActive && !this.uiOpen && ty > 64.5 && Math.hypot(tx - GLADE.x - .5, ty - GLADE.y - .5) < GLADE.r - 1.5) VStory.enterGlade();
     // mud: a one-time hint
     if (World.mudAt(p.x, p.y)) this.toastOnce('mud', 'Mud — your dodges are shorter here');
   },
@@ -547,7 +575,8 @@ Object.assign(G, {
       g.fillStyle = `rgba(255,74,61,${.08 + .22 * k})`; g.beginPath(); g.arc(h.x, h.y, h.r, 0, TAU); g.fill();
       g.fillStyle = 'rgba(255,74,61,.18)'; g.beginPath(); g.arc(h.x, h.y, h.r * k, 0, TAU); g.fill();
       g.strokeStyle = `rgba(255,74,61,${.4 + .5 * k})`; g.lineWidth = 2; g.beginPath(); g.arc(h.x, h.y, h.r, 0, TAU); g.stroke();
-      if (k > .55) { const fy = (1 - k) * 260; g.fillStyle = '#6e5246'; g.beginPath(); g.ellipse(h.x, h.y - fy, 12, 10, 0, 0, TAU); g.fill(); }
+      if (h.root) { if (k > .6) { g.strokeStyle = '#5f8f4a'; g.lineWidth = 4; g.lineCap = 'round'; const u = (k - .6) / .4; for (let j = 0; j < 5; j++) { const a = j / 5 * TAU + h.x; g.beginPath(); g.moveTo(h.x + Math.cos(a) * h.r * .7, h.y + Math.sin(a) * h.r * .7); g.lineTo(h.x + Math.cos(a) * h.r * .7 * (1 - u), h.y + Math.sin(a) * h.r * .7 * (1 - u) - 18 * u); g.stroke(); } g.lineCap = 'butt'; } } // roots rise
+      else if (k > .55) { const fy = (1 - k) * 260; g.fillStyle = '#6e5246'; g.beginPath(); g.ellipse(h.x, h.y - fy, 12, 10, 0, 0, TAU); g.fill(); }
     }
     for (const r of this.rings) { g.strokeStyle = r.col; g.globalAlpha = 1 - r.t / .45; g.lineWidth = 3; g.beginPath(); g.arc(r.x, r.y, r.r * (.6 + r.t / .45 * .5), 0, TAU); g.stroke(); g.globalAlpha = 1; }
     if (this.decoy) { const d = this.decoy; g.save(); g.globalAlpha = .35 + .3 * Math.min(1, d.t * 2); g.strokeStyle = '#7ff7e4'; g.lineWidth = 2; g.fillStyle = 'rgba(127,247,228,.35)'; g.beginPath(); g.arc(d.x, d.y, 13, 0, TAU); g.fill(); g.stroke(); g.restore(); }
@@ -688,7 +717,7 @@ Object.assign(G, {
       else if (k.kind === 'vigor') { g.fillStyle = '#e1d6c1'; g.fillRect(x - 4, y - 10, 8, 18); g.fillStyle = '#e0503f'; g.fillRect(x - 4, y - 5, 8, 9); g.fillStyle = '#ffb3a8'; g.fillRect(x - 1, y - 8, 2, 14); }
       else { g.fillStyle = '#e1d6c1'; g.fillRect(x - 3, y - 10, 6, 18); g.fillStyle = '#5ff2d6'; g.fillRect(x - 3, y - 4, 6, 8); }
     }
-    Story.draw(g, vis);
+    Story.draw(g, vis); VStory.draw(g, vis);
     // dropped experience
     if (S.drop) { const x = S.drop.x, y = S.drop.y + Math.sin(t * 3) * 3; const gr = g.createRadialGradient(x, y, 1, x, y, 26); gr.addColorStop(0, 'rgba(200,255,244,.9)'); gr.addColorStop(1, 'rgba(95,242,214,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, 26, 0, TAU); g.fill(); }
   },
@@ -800,7 +829,7 @@ const HUD = {
     if (!B) B = Gm.enemies.find(e => e.d.mini && !e.dead && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 900) || null;
     if (B) {
       const bw = Math.min(640, W - 80), bx = (W - bw) / 2, yy = H - 70;
-      g.textAlign = 'left'; g.font = F(700, 18); g.fillStyle = '#efe6d6'; g.fillText(B.d.name, bx, yy - 10);
+      g.textAlign = 'left'; g.font = F(700, 18); g.fillStyle = '#efe6d6'; g.fillText(B.name || B.d.name, bx, yy - 10);
       bar(bx, yy, bw, 10, B.hp / B.maxHp, '#d9483b');
       for (const m of B.d.boss ? [.5, .25] : [B.d.phase2 ? B.d.phase2.at : .5]) { g.fillStyle = 'rgba(243,226,200,.8)'; g.fillRect(bx + bw * m, yy - 3, 2, 16); }
       bar(bx, yy + 16, bw, 3, B.stg / B.d.poise, B.state === 'broken' ? '#7ff7e4' : '#e8d48a');
@@ -1020,15 +1049,15 @@ const UI = {
     this.$('stTree').onclick = () => this.skillTree(st);
     if (this.cur !== 'station') this.open('station');
   },
-  end() {
+  end(region) {
     const S = G.save, m = Math.floor(S.playTime / 60), s = Math.floor(S.playTime % 60);
-    const done = Story.done();
-    this.$('endBody').innerHTML = `<h1>The Frontier</h1><p class="sub">Region 1 complete · next: the Verdant</p>
-      ${Story.endingHTML()}
+    const done = Story.done(), v = region === 'verdant';
+    this.$('endBody').innerHTML = `<h1>${v ? 'The Verdant' : 'The Frontier'}</h1><p class="sub">${v ? 'Region 2 complete · next: the Foundry' : 'Region 1 complete · next: the Verdant'}</p>
+      ${v ? [VERDANT.endOpen, VERDANT.endDeal, VERDANT.endClose].map(t => `<p>${t}</p>`).join('') : Story.endingHTML()}
       ${done.length ? `<h3>Leads followed</h3><p class="muted">${done.join('<br>')}</p>` : ''}
-      <div class="stats"><div><b>${m}:${String(s).padStart(2, '0')}</b><span>time</span></div><div><b>${S.deaths}</b><span>deaths</span></div><div><b>${S.level}</b><span>level</span></div><div><b>${S.owned.length} / 3</b><span>weapons found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'injector' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'injector').length}</b><span>injectors found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'vigor' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'vigor').length}</b><span>vigor grafts found</span></div></div>
+      <div class="stats"><div><b>${m}:${String(s).padStart(2, '0')}</b><span>time</span></div><div><b>${S.deaths}</b><span>deaths</span></div><div><b>${S.level}</b><span>level</span></div><div><b>${S.owned.length} / ${Object.keys(WEAPONS).length}</b><span>weapons found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'injector' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'injector').length}</b><span>injectors found</span></div><div><b>${PICKUPS.filter(k => k.kind === 'vigor' && S.taken[k.id]).length} / ${PICKUPS.filter(k => k.kind === 'vigor').length}</b><span>vigor grafts found</span></div></div>
       <div class="row"><button class="pri" id="endKeep">Keep exploring</button><button id="endNew">Start over</button></div>`;
-    this.$('endKeep').onclick = () => { this.close(); const p = G.player; p.x = T2P(141); p.y = T2P(64); };
+    this.$('endKeep').onclick = () => { this.close(); if (!v) { const p = G.player; p.x = T2P(141); p.y = T2P(64); } };
     this.$('endNew').onclick = () => { G.wipe(); this.close(); G.start(null); };
     this.open('end');
   }

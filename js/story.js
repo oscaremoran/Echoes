@@ -7,14 +7,14 @@
 //   heard — radio keys already played · seen — last-cams watched · relay — 'active' | 'done' · coils — carried
 //   deal — 'deal' once Vance has talked you into splitting it
 const RELAY = { x: 61, y: 33, name: 'Relay K-7', role: 'Kestrel maintenance terminal' };
-const SPEAKER_COL = { VANCE: '#ffb26b', 'VANCE (radio)': '#ffb26b', PIKE: '#7ff7e4', REYES: '#7ff7e4' };
+const SPEAKER_COL = { VANCE: '#ffb26b', 'VANCE (radio)': '#ffb26b', PIKE: '#7ff7e4', REYES: '#7ff7e4', HALE: '#c8e0a8' };
 
 const Story = {
   radioQ: [], gap: 0, calmT: 0, transient: {}, scene: null, cut: null, runner: null, openFrom: null, vance: null, confrontT: null, lastTaunt: -1,
   q() { const S = G.save; return S.q || (S.q = {}); },
   seen() { const q = this.q(); return q.seen || (q.seen = {}); },
   reset() { // a fresh session (new game or continue)
-    this.radioQ = []; this.gap = 1.2; this.transient = {}; this.scene = null; this.confrontT = null;
+    this.radioQ = []; this.gap = 1.2; this.transient = {}; this.scene = null; this.confrontT = null; this.core = null;
     this.vance = { x: T2P(VANCE_SPOT.x), y: T2P(VANCE_SPOT.y), face: .6, walk: 0 };
     this.cut = null; this.runner = G.save.broken.tunnel ? null : { x: T2P(TUNNEL.vance[0]), y: T2P(TUNNEL.vance[1]), face: Math.PI, walk: 0, a: 1, leaving: false };
     const H = this.q().heard; this.openFrom = H && H.open ? null : { x: G.player.x, y: G.player.y }; // his first line waits for your first steps
@@ -34,7 +34,7 @@ const Story = {
     UI.dialog(this.VANCE_TALK, lines, () => { this.gap = .35; });
   },
   VANCE_TALK: { name: 'Vance', role: 'On the radio', human: true },
-  onRegion(name) { const k = { 'Dust Flats': 'flats', 'Relay Outpost Kestrel': 'kestrel', 'Open-Cut Quarry': 'quarry', 'Excavation Shaft': 'shaft' }[name]; if (k) this.radio(k); },
+  onRegion(name) { const k = { 'Dust Flats': 'flats', 'Relay Outpost Kestrel': 'kestrel', 'Open-Cut Quarry': 'quarry', 'Excavation Shaft': 'shaft', 'Camp Thornwell': 'thornwell', 'The Canopy Floor': 'canopy' }[name]; if (k) this.radio(k); },
   onMini(type) { if (type !== 'alpha' || this.seen().reyes2) this.radio(type); },
   onBoss(phase) { this.radio(phase > 1 ? 'boss' + phase : 'boss', false); },
   onDeath() {
@@ -48,6 +48,7 @@ const Story = {
     const q = this.q();
     if (k.kind === 'coil') { q.coils = (q.coils || 0) + 1; G.toast(q.relay ? `Relay coil ${q.coils} of 3 — Kestrel’s relay terminal needs these` : 'Relay coil', 3); } // the quest itself starts at the terminal
     if (k.kind === 'weapon' && k.w === 'hammer') this.radio('hammer');
+    if (k.kind === 'weapon' && k.w === 'whip') this.radio('whip');
   },
 
   // ── Kestrel's relay terminal
@@ -86,7 +87,7 @@ const Story = {
 
   // ── Vance in the Deep Bore: pinned through the fight, then he confronts you, then he follows you or he doesn't
   // someone still has something to say: Vance's radio, or his confrontation after the Excavator falls
-  busy() { return this.radioQ.length > 0 || !!this.scene || !!this.cut || (G.save.bossDead && !this.q().deal); },
+  busy() { return this.radioQ.length > 0 || !!this.scene || !!this.cut || (G.save.bossDead && !this.q().deal) || VStory.busy(); },
   nearVance(p) { return G.save.bossDead && !this.q().deal && dist(p, this.vance) < 70; },
   update(dt) {
     const S = G.save, q = this.q(), V = this.vance, p = G.player;
@@ -96,8 +97,10 @@ const Story = {
     const Rn = this.runner;
     if (Rn && !Rn.leaving && !this.cut && p.x / TILE > World.TUNNEL_BOMB.x - 6 && p.x / TILE < World.TUNNEL_BOMB.x && Math.abs(p.y / TILE - World.TUNNEL_BOMB.y - .5) < 4) this.startCut();
     if (Rn && Rn.leaving) { Rn.face = 0; Rn.x += 130 * dt; Rn.walk += 130 * dt * .15; if (Rn.x > T2P(TUNNEL.vance[0] + 6)) Rn.a -= dt * 1.5; if (Rn.a <= 0) this.runner = null; }
-    if (!S.bossDead) return;
-    if (!q.deal) { // he limps over, then talks
+    if (!S.bossDead || q.split) return; // in the Verdant he goes his own way (js/verdant.js)
+    if (!q.deal) { // the core rolls to your feet; he limps over, pistol up, then talks
+      if (!this.core) { const B = G.boss && G.boss.type === 'excavator' ? G.boss : null; this.core = { x: B ? B.x : p.x + 60, y: B ? B.y : p.y, rot: 0 }; }
+      const C = this.core, cd = dist(C, p); if (cd > 30) { const a = angTo(C, p), n = Math.min(cd - 30, 120 * dt); C.x += Math.cos(a) * n; C.y += Math.sin(a) * n; C.rot += n / 9; }
       const d = dist(V, p);
       if (d > 60 && d < 700) this.step(V, angTo(V, p), 70 * dt);
       if (this.confrontT === null) this.confrontT = 1.6;
@@ -200,9 +203,11 @@ const Story = {
     g.fillStyle = P.trim; g.beginPath(); g.ellipse(-1, 0, 5, 10, 0, 0, TAU); g.fill();
     g.fillStyle = P.head; g.beginPath(); g.arc(1, 0, 6.5, 0, TAU); g.fill();
     g.fillStyle = P.visor; g.fillRect(4, -3.5, 3, 7);
+    if (P.gun) { g.strokeStyle = P.coat; g.lineWidth = 3.5; g.lineCap = 'round'; g.beginPath(); g.moveTo(2, 8); g.lineTo(10, 7); g.stroke(); g.lineCap = 'butt'; g.fillStyle = '#23272c'; g.fillRect(9, 5.2, 11, 3.6); g.fillStyle = '#ffb26b'; g.fillRect(18, 6, 2, 2); } // a pistol in his hand, out and ready
     g.restore();
   },
   VANCE_PAL: { coat: '#5c4a3e', trim: '#d8842f', head: '#2a2420', visor: '#ffb26b' },
+  get VANCE_GUN() { return Object.assign({ gun: true }, this.VANCE_PAL); }, // from the Excavator on, he never holsters it
   draw(g, vis) {
     const t = G.time, q = this.q();
     // the relay terminal
@@ -236,11 +241,20 @@ const Story = {
       if ((C && C.t > 1.8) || Rn.leaving) { const k = C ? clamp((C.t - 1.8) * 3, 0, 1) : 1, j = Math.sin(G.time * 30) * 1.5, b = Math.sin(G.time * 9) * 3; g.globalAlpha *= k; g.font = '700 18px "Chakra Petch",sans-serif'; g.fillStyle = '#ffd27a'; g.fillText(TUNNEL.laugh, Rn.x + j, Rn.y - 44 + b); } // he keeps laughing as he walks off
       g.restore();
     }
-    // Vance: pinned under rocks until the Excavator falls, then on his feet
-    const V = this.vance;
-    if (V && vis(V, 80)) {
+    // the Excavator's core, cracked open: a map fragment glints inside
+    const C = this.core;
+    if (C && G.save.bossDead && !q.deal && vis(C, 60)) {
+      const gr = g.createRadialGradient(C.x, C.y, 2, C.x, C.y, 30); gr.addColorStop(0, 'rgba(160,255,240,.5)'); gr.addColorStop(1, 'rgba(95,242,214,0)'); g.fillStyle = gr; g.fillRect(C.x - 30, C.y - 30, 60, 60);
+      g.save(); g.translate(C.x, C.y); g.rotate(C.rot); g.fillStyle = '#2a6a62'; g.beginPath(); g.arc(0, 0, 11, 0, TAU); g.fill(); g.fillStyle = '#c8fff4'; g.beginPath(); g.arc(-3, -3, 4, 0, TAU); g.fill();
+      g.strokeStyle = '#0e2422'; g.lineWidth = 2; g.beginPath(); g.moveTo(-9, -4); g.lineTo(-1, 1); g.lineTo(-4, 8); g.moveTo(-1, 1); g.lineTo(8, -2); g.stroke(); g.restore();
+      drawFragment(g, C.x + 4, C.y - 2);
+    }
+    // Vance: pinned under rocks until the Excavator falls, then on his feet (the rubble stays where he crawled out)
+    const V = this.vance, rb = { x: T2P(VANCE_SPOT.x), y: T2P(VANCE_SPOT.y) };
+    if (G.save.bossDead && vis(rb, 60)) { g.fillStyle = '#6e5246'; for (const [dx, dy, r] of [[-14, 8, 11], [6, 12, 10], [-4, 0, 8], [14, 4, 7]]) { g.beginPath(); g.arc(rb.x + dx, rb.y + dy, r, 0, TAU); g.fill(); } }
+    if (V && vis(V, 80) && !q.split) {
       const pinned = !G.save.bossDead;
-      this.drawHuman(g, V.x, V.y, V.face, V.walk, this.VANCE_PAL);
+      this.drawHuman(g, V.x, V.y, V.face, V.walk, pinned ? this.VANCE_PAL : this.VANCE_GUN);
       if (pinned) { g.fillStyle = '#6e5246'; for (const [dx, dy, r] of [[-10, 6, 11], [4, 9, 10], [-2, -2, 8], [12, 2, 7]]) { g.beginPath(); g.arc(V.x + dx, V.y + dy, r, 0, TAU); g.fill(); } }
       if (pinned || !q.deal) { g.font = '600 12px "Chakra Petch",sans-serif'; g.textAlign = 'center'; g.fillStyle = '#ffb26b'; g.fillText('Vance', V.x, V.y - 22); }
       if (!pinned && !q.deal) { const b = Math.sin(t * 5) * 2; g.fillStyle = '#ffd27a'; g.font = '700 14px "Chakra Petch",sans-serif'; g.fillText('!', V.x, V.y - 36 + b); }
