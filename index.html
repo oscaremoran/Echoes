@@ -3,7 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Echoes — The Frontier</title>
+<title>Echoes</title>
+<meta name="claude:search" content="A top-down action game: a salvager fights through a desert frontier and an overgrown jungle, dodging red attack zones, chaining melee thrusts and finishers, and beating guardians and beat-synced bosses. Pixel-style terrain, a skill tree, a map and a rival who talks over the radio. A soulslike action RPG in the browser.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
@@ -87,7 +88,7 @@ button:disabled{opacity:.38;cursor:default}
 
 <div id="start" class="ov show"><div class="panel">
   <h1>Echoes</h1>
-  <p class="sub">Region 1 · The Frontier</p>
+  <p class="sub">The Frontier · The Verdant</p>
   <div class="row"><button class="pri" id="bNew">Begin</button><button id="bCont" hidden>Continue</button><button id="bCtlS">Controls</button></div>
   <p class="note">Keyboard and mouse. Progress saves in this browser whenever you rest at a Resonance Station.</p>
 </div></div>
@@ -132,9 +133,9 @@ button:disabled{opacity:.38;cursor:default}
 </div></div>
 
 <div id="map" class="ov"><div class="panel" style="max-width:none;width:auto">
-  <h2>The Frontier</h2>
+  <h2 id="mapTitle">The Frontier</h2>
   <p class="muted">Only ground you’ve walked is drawn. <span style="color:#5ff2d6">●</span> station or injector · <span style="color:#e0503f">●</span> vigor graft · <span style="color:#8ff7ff">●</span> ammunition · <span style="color:#c87533">●</span> relay coil · <span style="color:#ffd27a">●</span> unwatched last-cam · <span style="color:#f3e7d2">●</span> relay terminal · <span style="color:#d9483b">●</span> guardian · <span style="color:#d9782f">■</span> sealed gate · <span style="color:#c8fff4">●</span> your lost experience</p>
-  <canvas id="mapC" aria-label="Map of the explored Frontier"></canvas>
+  <canvas id="mapC" aria-label="Map of the ground you have explored"></canvas>
   <div class="row end"><button class="pri" id="mapX">Close (M)</button></div>
 </div></div>
 

@@ -970,6 +970,7 @@ const UI = {
   // Area map: what you've explored, stations, guardians, items and where your experience fell
   map() {
     const S = G.save, cv = this.$('mapC'), pr = REALMS.find(R => R.name === ((G.region && G.region.realm) || 'The Frontier')) || REALMS[0];
+    this.$('mapTitle').textContent = pr.name;
     const X0 = pr.x0, Wt = pr.x1 - pr.x0, Ht = World.H, k = Math.max(3, Math.floor(Math.min((innerWidth - 120) / Wt, (innerHeight - 260) / Ht)));
     const dpr = Math.min(2, window.devicePixelRatio || 1); cv.width = Wt * k * dpr; cv.height = Ht * k * dpr; cv.style.width = Wt * k + 'px'; cv.style.height = Ht * k + 'px';
     const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.fillStyle = '#140e0d'; g.fillRect(0, 0, Wt * k, Ht * k);
