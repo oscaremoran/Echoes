@@ -119,7 +119,7 @@ const Story = {
     const q = this.q(), who = { name: 'Vance', role: 'In the Deep Bore', human: true };
     UI.dialog(who, ENDING.confront.concat(ENDING.reply), () => {
       q.deal = 'deal'; G.persist(); Sfx.play('station');
-      G.perkPending = Math.min(G.perkPending, .8); // the skill point from the Excavator, once he's done
+      G.perkPending = G.save.sp > 0 ? .8 : 0; // the skill point from the Excavator, once he's done (also after a reload)
     });
   },
 

@@ -227,7 +227,7 @@ class Gardener extends Enemy {
 const VStory = {
   vance: null, runner: null, trap: null, calls: [],
   q() { return Story.q(); },
-  reset() { this.vance = null; this.runner = null; this.trap = null; this.calls = []; },
+  reset() { this.vance = null; this.runner = null; this.trap = null; this.calls = []; this.endT = null; },
   busy() { return !!this.trap || (G.save.gardenerDead && !this.q().end2); },
   onRespawn() { this.trap = null; this.calls = []; if (G.player) G.player.held = false; if (this.vance) { const c = this.coverPos(0); Object.assign(this.vance, { x: c.x, y: c.y, cover: 0 }); } },
   update(dt) {
@@ -240,6 +240,7 @@ const VStory = {
     const R = this.runner; // someone running off
     if (R) { const a = Math.atan2(R.to.y - R.y, R.to.x - R.x), d = Math.hypot(R.to.x - R.x, R.to.y - R.y); R.face = a; const n = Math.min(d, 260 * dt); R.x += Math.cos(a) * n; R.y += Math.sin(a) * n; R.walk += n * .15; if (d < 30) R.a -= dt * 2; if (R.a <= 0) this.runner = null; }
     if (this.trap) this.updTrap(dt);
+    if (S.gardenerDead && !q.end2 && !G.uiOpen && !G.dying) { if (this.endT == null) this.endT = 2.2; else if ((this.endT -= dt) <= 0) { this.endT = null; this.ending(); } } // a beat after it falls, he talks (and again after a reload, if you never heard him)
     // the Glade: he's there before you, backed against a tree, watching it
     if (q.rescued && !this.vance && !this.runner && Math.hypot(p.x - T2P(GLADE.x), p.y - T2P(GLADE.y)) < 1100) { const c = this.coverPos(0); this.vance = { x: c.x, y: c.y, face: Math.PI, walk: 0, cover: 0, moveT: 6 }; }
     const V = this.vance; if (!V) return;
@@ -286,7 +287,7 @@ const VStory = {
   },
   ending() {
     const q = this.q(); if (q.end2) return;
-    UI.dialog({ name: 'Vance', role: 'In the Glade', human: true }, VERDANT.ending, () => { q.end2 = true; G.persist(); G.perkPending = Math.min(G.perkPending, .8); G.endPending = 'verdant'; }); // the skill tree, then the end screen
+    UI.dialog({ name: 'Vance', role: 'In the Glade', human: true }, VERDANT.ending, () => { q.end2 = true; G.persist(); G.perkPending = G.save.sp > 0 ? .8 : 0; G.endPending = 'verdant'; }); // the skill tree, then the end screen
   },
   draw(g, vis) {
     const GUN = Story.VANCE_GUN, R = this.runner;

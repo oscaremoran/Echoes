@@ -75,7 +75,7 @@ Object.assign(G, {
     const st = STATIONS.find(s => s.id === this.save.station) || STATIONS[0];
     this.player = new Player(T2P(st.x), T2P(st.y) + 40);
     this.cam.x = this.player.x; this.cam.y = this.player.y; this.hpTrail = this.player.hp;
-    this.bossSealed = false; this.bossActive = false; this.dying = false; this.ended = false; this.region = null;
+    this.bossSealed = false; this.bossActive = false; this.dying = false; this.ended = false; this.region = null; this.endPending = null; this.perkPending = 0;
     this.parts = []; this.nums = []; this.rings = []; this.decals = []; this.ghosts = []; this.toasts = []; this.tipQ = []; this.hudTip = null;
     this.respawnEnemies(); this.running = true; Story.reset(); VStory.reset(); this.fadeIn = 0;
     if (!save) Intro.start();
@@ -207,7 +207,7 @@ Object.assign(G, {
     e.boundT = WRAP.time;
     if (!heavy) {
       if (!e.d.rooted) { const a = angTo(e, p), d = dist(e, p), pull = Math.max(0, d - e.r - p.r - 34); World.move(e, Math.cos(a) * pull * .85, Math.sin(a) * pull * .85); }
-      e.atk = null; e.state = 'wrapped'; e.t = 0; e.vx = e.vy = 0;
+      if (['chase', 'attack', 'idle', 'return', 'hop'].includes(e.state)) { e.atk = null; e.state = 'wrapped'; e.t = 0; e.vx = e.vy = 0; } // a broken, stalled or staggered enemy stays that way (and finishable)
     }
     this.num(e.x, e.y - e.r - 22, heavy ? 'Bound' : 'Wrapped', '#a8e07a');
     this.toastOnce('wrap', 'Wrapped! Swap to the Impact Hammer (X) and hit it while it’s held — a Punish.');
@@ -371,7 +371,7 @@ Object.assign(G, {
     const S = this.save; S.gardenerDead = true; S.xp += this.boss.d.xp; S.sp = (S.sp || 0) + 1;
     this.bossSealed = false; this.bossActive = false; World.clearTemp();
     this.banner = { t: 0, title: 'The Gardener falls', sub: 'Acquired: the second map fragment · 4000 experience · skill point earned' }; this.perkPending = 2.4;
-    this.persist(); setTimeout(() => VStory.ending(), 2200);
+    this.persist(); // Vance's ending follows from VStory.update, so a reload can't lose it
   },
   onBossDead() {
     const S = this.save; S.bossDead = true; S.core = true; S.xp += this.boss.d.xp;
