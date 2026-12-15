@@ -16,6 +16,11 @@ const World = {
   wallV(v) { return v === 0 || v === 2 || v === 4 || v === 7; },
   solidAt(x, y) { const v = this.get(x, y); return v === 0 || v === 2 || v === 4 || v === 7 || (v === 3 && G.bossSealed) || (v === 5 && !G.save.bossDead) || (v === 6 && !(G.save.cleared || {})[AREA_GATES[this.gid[y * this.W + x]].region]); },
   solidPx(x, y) { return this.solidAt(Math.floor(x / TILE), Math.floor(y / TILE)); },
+  touches(o, v) { // does the circle o touch (or nearly touch) a tile of type v?
+    const r = o.r + 3, x0 = Math.floor((o.x - r) / TILE), x1 = Math.floor((o.x + r) / TILE), y0 = Math.floor((o.y - r) / TILE), y1 = Math.floor((o.y + r) / TILE);
+    for (let ty = y0; ty <= y1; ty++) for (let tx = x0; tx <= x1; tx++) if (this.get(tx, ty) === v) return true;
+    return false;
+  },
 
   build(broken) {
     const W = this.W, H = this.H;

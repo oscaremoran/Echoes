@@ -9,8 +9,8 @@ No build step and no dependencies. Open `index.html` in a browser, or serve the 
 | Input | Action |
 |---|---|
 | WASD | Move |
-| Space | Dodge (a burst of speed — no invulnerability) · hold while standing still: injector |
-| Click | Thrust combo · on a broken enemy: finisher · during/after a dodge: dodge-strike |
+| Space | Dodge (a burst of speed, invulnerable for an instant at the start) · hold while standing still: injector |
+| Click | Thrust combo · on a broken enemy: finisher · during/after a dodge: dodge-strike · Whip-Blade: a lash hooks an enemy, your cursor swings it, click again to fling it |
 | F | Station/pickup, else weapon special |
 | E | Fire the Pulse Pistol |
 | X | Swap weapon |
@@ -21,13 +21,13 @@ No build step and no dependencies. Open `index.html` in a browser, or serve the 
 
 | Path | What it is |
 |---|---|
-| `js/data.js` | All tuning: player, weapons, enemies, mini-bosses, the Excavator, skill tree, map content |
+| `js/data.js` | All tuning: player, weapons (and the whip's swing), enemies, guardians, the Excavator, skill tree, map content, story text |
 | `js/world.js` | Map generation, collision, terrain rendering |
 | `js/player.js` | Player movement and combat |
-| `js/enemies.js` | Enemy AI, mini-bosses and the Excavator |
+| `js/enemies.js` | Enemy AI, guardians (mini-bosses) and the Excavator |
 | `js/game.js` | Game loop, combat resolution, HUD, menus, saving |
-| `js/verdant.js` | The Verdant: the Gardener (a beat-synced boss) and Vance's part there (the split, the rescue, protecting him in the Glade, the ending) |
-| `js/story.js` | Story logic for *The Big Score*: Vance's radio, the last-cam hologram replays, Kestrel's relay terminal (tapping Vance's channel), Vance in the Deep Bore and the ending choice. The story text itself is in `js/data.js` (RADIO, SCENES, CALL, RELAY_TEXT, ENDING) |
+| `js/verdant.js` | The Verdant: the Gardener (a beat-synced boss) and Vance's part there (the split at the Gorge, the rescue from the Matriarch, his calls from cover in the Glade, the ending) |
+| `js/story.js` | Story logic for *The Big Score*: Vance's lines (in the conversation panel), the last-cam hologram replays that play when you clear an area, Kestrel's relay terminal (bring back the coils for the map and an injector), the service-tunnel bomb, and the Deep Bore ending where Vance talks you into fifty-fifty. The story text itself is in `js/data.js` (RADIO, SCENES, TUNNEL, RELAY_TEXT, ENDING, VERDANT) |
 | `js/music.js` | Procedural soundtrack |
 | `js/difficulty.js` | Latest difficulty-bot results (shown on the stats page) |
 | `tools/difficulty/` | Headless difficulty bot — `sh tools/difficulty/run.sh` (macOS) |

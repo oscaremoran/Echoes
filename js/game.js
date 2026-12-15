@@ -4,7 +4,7 @@ const SAVE_KEY = 'echoes-frontier-v1';
 const T2P = (t) => (t + .5) * TILE;
 function freshSave() {
   return { xp: 0, level: 1, lv: { vit: 0, end: 0, str: 0 }, owned: ['monoblade'], slots: ['monoblade', null], active: 0, maxInj: PLAYER.injectors, inj: PLAYER.injectors, ammo: 16,
-    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, hud: {}, sp: 0, vigor: 0, seen: '', q: {}, ammoBonus: 0, stations: { crash: true }, station: 'crash', bossDead: false, core: false, drop: null, deaths: 0, playTime: 0 };
+    taken: {}, broken: {}, cleared: {}, minis: {}, perks: {}, hud: {}, sp: 0, vigor: 0, seen: '', q: {}, ammoBonus: 0, stations: { crash: true }, station: 'crash', bossDead: false, core: false, deaths: 0, playTime: 0 };
 }
 const regionAt = (tx, ty) => REGIONS.find(r => tx >= r.x0 && tx < r.x1 && ty >= r.y0 && ty < r.y1) || null;
 // Resonance Stations are safe ground: nothing spawns near them and enemies won't follow you onto them
@@ -44,6 +44,7 @@ Object.assign(G, {
         let refund = 0; for (const k in o.perks) if (!PERKS.some(p => p.id === k)) { delete o.perks[k]; refund++; } // retired skills give their point back
         // saves from before the skill tree: one point per guardian and the Excavator, minus skills already taken
         if (!s.hud) o.hud = { res: true, pistol: true, inj: true, weapon: true }; // saves from before the HUD built up: show it all
+        if (s.drop) { o.xp += s.drop.amt || 0; o.drop = null; } // experience used to drop where you died; give it back
         if (s.read && s.read.scout) o.taken.drum = true; // the old scout-drone log already gave its ammunition drum
         if (s.sp === undefined) o.sp = Math.max(0, Object.keys(o.minis).length + (o.bossDead ? 1 : 0) - Object.keys(o.perks).length);
         else o.sp += refund;
@@ -144,6 +145,7 @@ Object.assign(G, {
     if (!H.res && p.res > 0) this.hudReveal('res', 'Resonance fills as you land hits · F spends it on Weapon Special');
     if (!H.pistol && this.stats.kills > 0) this.hudReveal('pistol', 'E fires your Pulse Pistol · a shot interrupts an attack as it winds up');
     if (!H.inj && p.hp < p.maxHp) this.hudReveal('inj', 'Stand still and hold Space to use an injector and heal');
+    if (!H.xp && S.minis.mother) this.hudReveal('xp', 'Experience · kills fill it · spend it at a Resonance Station to level up · dying costs a third');
     if (!H.weapon && S.slots[1]) this.hudReveal('weapon', 'Your second weapon · X swaps between them');
     if (!this.hudTip && this.tipQ && this.tipQ.length) { this.hudTip = this.tipQ.shift(); Input.clear(); } // shows next frame, with the game paused
   },
@@ -190,7 +192,7 @@ Object.assign(G, {
   // ── combat resolution: an enemy attack or projectile reaches the player
   hitPlayer(src, info) {
     const p = this.player; if (p.state === 'dead' || this.dying) return 'none';
-    if (p.iframe) return 'dodged'; // only finishers and abilities grant invulnerability; dodging does not
+    if (p.iframe) { if (p.state === 'dodge') this.nearMiss(); return 'dodged'; } // a well-timed dodge slips through, and counts as a close call
     p.hurt(info.dmg, info.from || src, info.kb ?? 220);
     this.noteHit(src);
     return 'hit';
@@ -201,16 +203,59 @@ Object.assign(G, {
     p.vx = Math.cos(a) * pull * 4; p.vy = Math.sin(a) * pull * 4; World.move(p, Math.cos(a) * pull * .6, Math.sin(a) * pull * .6);
     this.num(p.x, p.y - 34, 'Snared', '#a8e07a');
   },
-  // the Whip-Blade: a hit pulls the enemy in and wraps it (heavy ones are only slowed)
-  wrap(e) {
-    if (e.dead || e.dormant) return; const p = this.player, heavy = e.d.boss || e.d.mini;
-    e.boundT = WRAP.time;
-    if (!heavy) {
-      if (!e.d.rooted) { const a = angTo(e, p), d = dist(e, p), pull = Math.max(0, d - e.r - p.r - 34); World.move(e, Math.cos(a) * pull * .85, Math.sin(a) * pull * .85); }
-      if (['chase', 'attack', 'idle', 'return', 'hop'].includes(e.state)) { e.atk = null; e.state = 'wrapped'; e.t = 0; e.vx = e.vy = 0; } // a broken, stalled or staggered enemy stays that way (and finishable)
+  // ── the Whip-Blade: a lash hooks an enemy and you swing it around you toward your cursor (see WHIP_SWING)
+  swing: null,
+  canSwing(e) { return !e.d.boss && !e.d.mini && !e.d.rooted; },
+  hook(e, a) {
+    if (e.dead || e.dormant) return; const p = this.player;
+    if (!this.canSwing(e)) { // too heavy, or rooted: the lash yanks you to it instead
+      const ang = angTo(p, e), room = dist(p, e) - e.r - p.r - 10; if (room < 30) return;
+      const d = Math.min(room, WHIP_SWING.yank * .18); p.yankT = .18; p.yx = Math.cos(ang) * d / .18; p.yy = Math.sin(ang) * d / .18;
+      this.num(e.x, e.y - e.r - 22, 'Yank', '#a8e07a'); return;
     }
-    this.num(e.x, e.y - e.r - 22, heavy ? 'Bound' : 'Wrapped', '#a8e07a');
-    this.toastOnce('wrap', 'Wrapped! Swap to the Impact Hammer (X) and hit it while it’s held — a Punish.');
+    if (this.swing) return;
+    e.atk = null; e.steps = null; e.state = 'swung'; e.t = 0; e.vx = e.vy = 0; if (e.trailT) e.trailT = null;
+    this.swing = { e, t: 0, dur: a.hookTime || WHIP_SWING.time, spin: a.hookSpin || 1, ang: angTo(p, e), w: 0, len: dist(p, e), v: 0 };
+    this.num(e.x, e.y - e.r - 22, 'Hooked', '#a8e07a'); Sfx.play('pickup');
+    this.toastOnce('hook', 'Hooked! Move your cursor to swing it. Smash it into a wall, brambles or another enemy. Click to fling it.');
+  },
+  updSwing(dt) {
+    const s = this.swing; if (!s) return; const p = this.player, e = s.e, W = WHIP_SWING;
+    if (e.dead || p.state === 'dead' || this.dying || p.state === 'finisher' || p.wkey !== 'whip') { this.dropSwing(); return; }
+    s.t += dt;
+    const want = angDiff(s.ang, angTo(p, this.mouseW)), maxW = W.maxW * s.spin; // a spring toward the cursor: it overshoots, like a whip
+    s.w = clamp(s.w + (want * W.spring * s.spin - s.w * W.damp) * dt, -maxW, maxW); s.ang += s.w * dt;
+    s.len = lerp(s.len, W.len, 1 - Math.exp(-7 * dt)); s.v = Math.abs(s.w) * s.len;
+    const nx = p.x + Math.cos(s.ang) * s.len, ny = p.y + Math.sin(s.ang) * s.len;
+    const bumped = World.move(e, nx - e.x, ny - e.y);
+    if (bumped) {
+      if (s.v >= W.minV) { this.smash(e, s.v, World.touches(e, 7), null); this.dropSwing(); return; }
+      s.ang = angTo(p, e); s.w *= -.3; // too slow to hurt: it just scrapes along
+    }
+    for (const o of this.enemies) if (o !== e && !o.dead && !o.dormant && dist(o, e) < o.r + e.r) {
+      if (s.v >= W.minV) { this.smash(e, s.v, false, o); this.dropSwing(); return; }
+    }
+    if (s.t >= s.dur) this.releaseSwing();
+  },
+  releaseSwing() { // let go: it flies off along its swing
+    const s = this.swing; if (!s) return; this.swing = null; const e = s.e;
+    if (e.dead) return;
+    const v = Math.min(WHIP_SWING.fling, s.v);
+    if (v < 150) { e.state = 'stagger'; e.t = 0; e.stagDur = .3; return; }
+    const a = s.ang + Math.sign(s.w || 1) * Math.PI / 2; e.state = 'flung'; e.t = 0; e.vx = Math.cos(a) * v; e.vy = Math.sin(a) * v;
+    Sfx.play('swing');
+  },
+  dropSwing() { const s = this.swing; this.swing = null; if (s && !s.e.dead && s.e.state === 'swung') { s.e.state = 'stagger'; s.e.t = 0; s.e.stagDur = .4; } },
+  // a swung or flung enemy hits a wall, brambles (thorns) or another enemy (o) at speed v
+  smash(e, v, thorns, o) {
+    const W = WHIP_SWING, p = this.player, base = (W.dmg + v * W.perV) * p.strMul * (thorns ? W.thorns : 1), stg = W.stg + v * W.stgPerV;
+    const blow = (target, mul) => target.takeHit({ dmg: base * mul, stg: stg * mul, pen: 1, impact: true, from: p });
+    blow(e, 1); if (o && !o.dead) { blow(o, W.other); const a = angTo(e, o); o.vx += Math.cos(a) * 320; o.vy += Math.sin(a) * 320; }
+    if (!e.dead && (e.state === 'swung' || e.state === 'flung')) { e.state = 'stagger'; e.t = 0; e.stagDur = .6; e.vx = e.vy = 0; }
+    this.num(e.x, e.y - e.r - 34, thorns ? 'Thorns!' : o ? 'Collision!' : 'Smash!', '#a8e07a');
+    this.ring(e.x, e.y, e.r + 26, thorns ? '#7fb05a' : '#ffd27a'); this.burst(e.x, e.y, 16, thorns ? '#5f8f4a' : '#b08a60', 260, 3, .6);
+    this.shake(9); this.hitstop = Math.max(this.hitstop, .1); Sfx.play('slam');
+    p.res = Math.min(100, p.res + 10);
   },
 
   // What hit you, shown for a moment: the attack's zone lights up and a label names it
@@ -349,18 +394,15 @@ Object.assign(G, {
   onDeath() {
     const S = this.save, p = this.player;
     S.deaths++; Sfx.play('death'); this.slowT = 1; this.dying = true; this.deathT = 0;
-    this.lostDrop = !!S.drop;
-    S.drop = S.xp > 0 ? { x: p.x, y: p.y, amt: S.xp } : null;
-    if (this.bossActive) S.drop = S.xp > 0 ? { x: T2P(112), y: T2P(59), amt: S.xp } : null; // keep it reachable outside the sealed arena
-    S.xp = 0; Story.onDeath();
+    this.lostXp = Math.floor(S.xp / 3); S.xp -= this.lostXp; // dying costs a third of your unspent experience, for good
+    Story.onDeath();
   },
   respawn() {
     const S = this.save, st = STATIONS.find(s => s.id === S.station) || STATIONS[0], p = new Player(T2P(st.x), T2P(st.y) + 40);
     p.res = 0; this.player = p; S.inj = S.maxInj; S.ammo = Math.max(S.ammo, this.ammoMax()); this.hazards = [];
     this.bossSealed = false; this.bossActive = false; this.dying = false;
     this.respawnEnemies(); this.cam.x = p.x; this.cam.y = p.y; this.hpTrail = p.hp; this.persist(); Story.onRespawn(); VStory.onRespawn();
-    if (this.lostDrop) this.toast('Your earlier unrecovered experience is gone', 3);
-    if (S.drop) this.toast(`${S.drop.amt} experience waits where you fell`, 3.5);
+    if (this.lostXp) this.toast(`You lost ${this.lostXp.toLocaleString()} experience`, 3);
   },
   startBoss() {
     this.bossActive = true; this.bossSealed = true; this.boss.wake();
@@ -413,7 +455,7 @@ Object.assign(G, {
     if (this.perkPending > 0 && !this.dying && !Story.busy()) { this.perkPending -= rdt; if (this.perkPending <= 0) UI.skillTree(); }
     else if (this.endPending && this.perkPending <= 0 && !this.dying) { const r = this.endPending; this.endPending = null; UI.end(r); }
     if (dt > 0) {
-      p.update(dt); this.regen(dt); World.tickTemp(this.time);
+      p.update(dt); this.updSwing(dt); this.regen(dt); World.tickTemp(this.time);
       for (const e of this.enemies) if (e.d.boss || e.state !== 'idle' || (Math.abs(e.x - p.x) < 1200 && Math.abs(e.y - p.y) < 900)) e.update(dt);
       this.enemies = this.enemies.filter(e => !e.dead || e.d.boss || e.deadT < 1.3);
       this.separate();
@@ -519,8 +561,6 @@ Object.assign(G, {
   triggers() {
     const p = this.player, S = this.save;
     if (p.state === 'dead') return;
-    // dropped experience
-    if (S.drop && Math.hypot(p.x - S.drop.x, p.y - S.drop.y) < 30) { S.xp += S.drop.amt; this.toast(`Recovered ${S.drop.amt} experience`, 2.5); this.burst(S.drop.x, S.drop.y, 24, '#5ff2d6', 200, 2, .8); Sfx.play('pickup'); S.drop = null; this.persist(); }
     // ammunition caches
     for (const k of PICKUPS) if (k.kind === 'ammo' && !S.taken[k.id] && Math.hypot(p.x - T2P(k.x), p.y - T2P(k.y)) < 30) {
       if (S.ammo >= this.ammoMax()) { this.toast('Pulse rounds full — the cache will keep', 1.6); continue; } // don't waste it
@@ -588,7 +628,7 @@ Object.assign(G, {
     for (const gh of this.ghosts) { g.fillStyle = `rgba(127,247,228,${.35 * (1 - gh.t / .25)})`; g.beginPath(); g.arc(gh.x, gh.y, 12, 0, TAU); g.fill(); }
     const ents = this.enemies.filter(e => vis(e, 120)); ents.push(p); ents.sort((a, b) => a.y - b.y);
     for (const e of ents) { if (e === p && this.dying && this.deathT > .6) continue; if (Story.scene && e !== p) g.globalAlpha = .3; e.draw(g); g.globalAlpha = 1; } // real enemies fade while a replay plays
-    this.drawSwing(g);
+    this.drawSwing(g); this.drawTether(g);
     for (const pr of this.projs) if (vis(pr) && pr.slash) { // Arc Thrust crescent
       g.save(); g.translate(pr.x, pr.y); g.rotate(Math.atan2(pr.vy, pr.vx)); g.globalAlpha = clamp(pr.life / .2, 0, 1);
       g.strokeStyle = pr.col; g.lineWidth = 5; g.lineCap = 'round'; g.beginPath(); g.arc(-8, 0, 18, -1.1, 1.1); g.stroke();
@@ -620,6 +660,13 @@ Object.assign(G, {
     vg.addColorStop(0, 'rgba(0,0,0,0)'); vg.addColorStop(1, 'rgba(10,5,4,.55)'); g.fillStyle = vg; g.fillRect(0, 0, c.width, c.height);
     HUD.draw(g);
     if (this.fadeIn > 0) { g.setTransform(1, 0, 0, 1, 0, 0); g.fillStyle = `rgba(0,0,0,${this.fadeIn})`; g.fillRect(0, 0, c.width, c.height); } // out of the opening cutscene
+  },
+  drawTether(g) { // the whip, taut between you and what you're swinging
+    const s = this.swing; if (!s) return; const p = this.player, e = s.e, mx = (p.x + e.x) / 2, my = (p.y + e.y) / 2, sag = clamp(-s.w * 3, -26, 26);
+    const nx = -(e.y - p.y) / (s.len || 1), ny = (e.x - p.x) / (s.len || 1);
+    g.strokeStyle = s.v >= WHIP_SWING.minV ? '#d8ffb0' : '#a8e07a'; g.lineWidth = s.v >= WHIP_SWING.minV ? 3.5 : 2.5; g.lineCap = 'round';
+    g.beginPath(); g.moveTo(p.x, p.y); g.quadraticCurveTo(mx + nx * sag, my + ny * sag, e.x, e.y); g.stroke(); g.lineCap = 'butt';
+    if (s.v >= WHIP_SWING.minV) { g.strokeStyle = 'rgba(216,255,176,.35)'; g.lineWidth = 6; g.beginPath(); g.arc(e.x, e.y, e.r + 6, 0, TAU); g.stroke(); } // fast enough to smash
   },
   drawSwing(g) {
     const p = this.player, a = p.atk; if (p.state !== 'attack' || !a) return;
@@ -718,8 +765,6 @@ Object.assign(G, {
       else { g.fillStyle = '#e1d6c1'; g.fillRect(x - 3, y - 10, 6, 18); g.fillStyle = '#5ff2d6'; g.fillRect(x - 3, y - 4, 6, 8); }
     }
     Story.draw(g, vis); VStory.draw(g, vis);
-    // dropped experience
-    if (S.drop) { const x = S.drop.x, y = S.drop.y + Math.sin(t * 3) * 3; const gr = g.createRadialGradient(x, y, 1, x, y, 26); gr.addColorStop(0, 'rgba(200,255,244,.9)'); gr.addColorStop(1, 'rgba(95,242,214,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, 26, 0, TAU); g.fill(); }
   },
   // ── item highlight: colour per kind
   itemCol(k) {
@@ -759,7 +804,6 @@ Object.assign(G, {
     for (const pr of this.projs) light(pr.x, pr.y, 70, .7);
     for (const d of World.decor) if ((d.k === 'crystal' || d.k === 'glowcap') && Math.abs(d.x - cx) < 900 && Math.abs(d.y - cy) < 700) light(d.x, d.y, 60, .5);
     if (this.boss && !this.boss.dead && !this.boss.dormant) light(this.boss.x, this.boss.y, 200, .7);
-    if (this.save.drop) light(this.save.drop.x, this.save.drop.y, 90, .8);
     for (const it of PICKUPS) if (!this.save.taken[it.id]) light(T2P(it.x), T2P(it.y) - 10, 70, .75);
     light(T2P(RELAY.x), T2P(RELAY.y) - 10, 80, .7);
     if (Story.vance) light(Story.vance.x, Story.vance.y, 110, .85);
@@ -788,8 +832,14 @@ const HUD = {
       g.font = F(600, 13); g.textAlign = 'left'; g.fillStyle = p.res >= abc ? '#7ff7e4' : 'rgba(239,230,214,.6)';
       g.fillText(`F  ${ab.name}`, BX + rw + 14, 77);
     }
-    Story.leads().slice(0, 2).forEach(([t, d], i) => { g.textAlign = 'left'; g.font = F(700, 13); g.fillStyle = '#ffd27a'; g.fillText(t, 24, 124 + i * 34); g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.75)'; g.fillText(d, 24, 140 + i * 34); });
-    if (p.frenzyT > 0) { g.fillStyle = '#ff9a3c'; g.font = F(700, 13); g.fillText(`Frenzy ${p.frenzyT.toFixed(1)}s`, 24, 102); }
+    if ((S.hud || {}).xp) { // experience toward the next level, spent at a Resonance Station
+      const cost = levelCost(S.level), f = S.xp / cost;
+      label('XP', 88); bar(BX, 88, rw, BH, f, f >= 1 ? '#ffd27a' : '#b89cff');
+      g.font = F(600, 13); g.textAlign = 'left'; g.fillStyle = f >= 1 ? '#ffd27a' : 'rgba(239,230,214,.6)';
+      g.fillText(f >= 1 ? `Level ${S.level} · level up at a station` : `Level ${S.level}`, BX + rw + 14, 99);
+    }
+    Story.leads().slice(0, 2).forEach(([t, d], i) => { g.textAlign = 'left'; g.font = F(700, 13); g.fillStyle = '#ffd27a'; g.fillText(t, 24, 136 + i * 34); g.font = F(500, 13); g.fillStyle = 'rgba(239,230,214,.75)'; g.fillText(d, 24, 152 + i * 34); });
+    if (p.frenzyT > 0) { g.fillStyle = '#ff9a3c'; g.font = F(700, 13); g.fillText(`Frenzy ${p.frenzyT.toFixed(1)}s`, 24, 120); }
     // injectors, weapons and pistol, bottom left: each appears the first time it matters (G.checkReveals)
     const by = H - 28, HS = S.hud || {}, R = Gm.hudRect = {}; let cx = 26;
     if (HS.inj) {
@@ -809,21 +859,11 @@ const HUD = {
       R.pistol = [cx - 10, by - 34, 130, 50];
     }
     if (HS.res) R.res = [16, 58, BX + 240 + 150, 28];
+    if (HS.xp) R.xp = [16, 80, BX + 240 + 220, 28];
     g.textAlign = 'right'; g.font = F(500, 13);
-    if (S.drop) { g.fillStyle = '#7ff7e4'; g.fillText(`${S.drop.amt} experience waiting where you fell`, W - 24, 38); }
     const rg = Gm.region && Gm.region.name, nl = Gm.gateLeft && rg ? Gm.gateLeft[rg] : null;
     if (nl) { g.textAlign = 'center'; g.font = F(600, 15); g.fillStyle = '#ffb26b'; g.fillText(`Clear the area to open the way on · ${nl} ${nl === 1 ? 'enemy' : 'enemies'} left`, W / 2, 30); }
     g.fillStyle = 'rgba(239,230,214,.45)'; g.fillText('M  map · Esc  controls', W - 24, H - 20);
-    // lost experience: an arrow at the screen edge points to it whenever it is out of view
-    if (S.drop && !Gm.dying) {
-      const sx = ((S.drop.x - Gm.cam.x) * Gm.scale + Gm.cw / 2) / u, sy = ((S.drop.y - Gm.cam.y) * Gm.scale + Gm.ch / 2) / u, m = 60;
-      if (sx < m || sy < m || sx > W - m || sy > H - m) {
-        const cx = W / 2, cy = H / 2, a = Math.atan2(sy - cy, sx - cx), k = Math.min((W / 2 - m) / Math.abs(Math.cos(a) || 1e-6), (H / 2 - m) / Math.abs(Math.sin(a) || 1e-6));
-        const ax = cx + Math.cos(a) * k, ay = cy + Math.sin(a) * k, dm = Math.round(Math.hypot(S.drop.x - p.x, S.drop.y - p.y) / TILE);
-        g.save(); g.translate(ax, ay); g.rotate(a); g.fillStyle = '#7ff7e4'; g.beginPath(); g.moveTo(14, 0); g.lineTo(-8, -9); g.lineTo(-4, 0); g.lineTo(-8, 9); g.fill(); g.restore();
-        g.textAlign = 'center'; g.font = F(600, 12); g.fillStyle = '#7ff7e4'; g.fillText(`${S.drop.amt} XP · ${dm}m`, ax - Math.cos(a) * 26, ay - Math.sin(a) * 26 + 4);
-      }
-    }
     // boss bar
     let B = Gm.bossActive && Gm.boss && !Gm.boss.dead ? Gm.boss : null;
     if (!B) B = Gm.enemies.find(e => e.d.mini && !e.dead && e.state !== 'idle' && e.state !== 'return' && dist(e, p) < 900) || null;
@@ -875,7 +915,7 @@ const HUD = {
 
 // ── DOM overlays: start, station, reader, pause, ending
 const UI = {
-  KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed — no invulnerability) · Hold, standing still: injector'], ['Click', 'Thrust combo · on a broken enemy: finisher · during or right after a dodge: dodge-strike'],
+  KEYS: [['WASD', 'Move'], ['Space', 'Dodge (a burst of speed; invulnerable for an instant at the start) · Hold, standing still: injector'], ['Click', 'Thrust combo · on a broken enemy: finisher · during or right after a dodge: dodge-strike'],
     ['E', 'Fire Pulse Pistol'], ['F', 'Use a station or pickup, otherwise weapon special'],
     ['X', 'Swap weapon'], ['Tab', 'Lock on / cycle'], ['M', 'Map'], ['Esc', 'Pause']],
   $(id) { return document.getElementById(id); },
@@ -1002,7 +1042,6 @@ const UI = {
     for (const st of STATIONS) if (seen(st.x, st.y)) dot(st.x, st.y, S.stations[st.id] ? '#5ff2d6' : '#8a847a', 6, S.stations[st.id] ? st.name : 'Station (not attuned)');
     for (const e of G.enemies) if ((e.d.mini || e.d.boss) && !e.dead && seen(Math.floor(e.home.x / TILE), Math.floor(e.home.y / TILE))) dot(e.home.x / TILE - .5, e.home.y / TILE - .5, '#d9483b', 7, e.d.name, '#ff8a7a');
     if (seen(RELAY.x, RELAY.y)) dot(RELAY.x, RELAY.y, '#f3e7d2', 5, RELAY.name, '#f3e7d2');
-    if (S.drop) dot(S.drop.x / TILE - .5, S.drop.y / TILE - .5, '#c8fff4', 6, `${S.drop.amt} XP`, '#7ff7e4');
     const p = G.player, px = p.x / TILE * k, py = p.y / TILE * k;
     g.save(); g.translate(px, py); g.rotate(p.face); g.fillStyle = '#fff'; g.strokeStyle = '#140e0d'; g.lineWidth = 2; g.beginPath(); g.moveTo(9, 0); g.lineTo(-6, -6); g.lineTo(-3, 0); g.lineTo(-6, 6); g.closePath(); g.fill(); g.stroke(); g.restore();
     g.restore();

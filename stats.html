@@ -99,7 +99,7 @@ tbody tr:hover td{background:#2a1f1b}
 
 <section id="attacks" class="band">
   <h2>Enemy attacks</h2>
-  <p>Every attack marks the ground red before it lands — dodge out of the zone; dodging gives no invulnerability. <span class="tag red">locks aim</span> attacks stop turning to follow you just before they hit, so a late sidestep works; <span class="tag white">tracks</span> attacks keep turning toward you. Shockwave rings always have gaps. Reach is measured from the enemy’s edge.</p>
+  <p>Every attack marks the ground red before it lands — dodge out of the zone, or time the dodge: its first instant is invulnerable. <span class="tag red">locks aim</span> attacks stop turning to follow you just before they hit, so a late sidestep works; <span class="tag white">tracks</span> attacks keep turning toward you. Shockwave rings always have gaps. Reach is measured from the enemy’s edge.</p>
   <div class="scroll"><table id="atkT"></table></div>
 </section>
 
@@ -170,7 +170,7 @@ const chain = w => { let t = 0, dmg = 0; w.light.forEach((a, i) => { dmg += a.dm
   let left = full, dodges = 0; while (left > 0) { left -= chainCost(dodges); dodges++; }
   $('playerCards').innerHTML = [
     [P.hp, 'health'], [P.st, 'stamina'], [P.speed, 'move speed (px/s)'], [dodges, 'back-to-back dodges from a full bar'],
-    [f(P.stDelay + full / P.stRegen, 2) + 's', 'empty to full stamina'], ['none', 'dodge invulnerability'],
+    [f(P.stDelay + full / P.stRegen, 2) + 's', 'empty to full stamina'], [P.dodgeIframe + 's (' + P.dodgeIframeChain + 's back-to-back)', 'dodge invulnerability'],
     [`${P.injectors} × ${P.healAmount}`, 'injectors × health'], [PISTOL.dmg, 'pistol damage']
   ].map(([b, s]) => `<div class="card"><b>${esc(b)}</b><span>${esc(s)}</span></div>`).join('');
   const rows = [
@@ -178,7 +178,7 @@ const chain = w => { let t = 0, dmg = 0; w.light.forEach((a, i) => { dmg += a.dm
     ['Move speed', P.speed + ' px/s', 'no sprint'], ['Move speed while injecting', P.healSpeed + ' px/s', ''],
     ['Stamina regeneration', P.stRegen + ' /s', `starts ${P.stDelay}s after spending`], ['Exhaustion lockout', P.exhaust + 's', 'when stamina hits zero'],
     ['Dodge cost', [0, 1, 2, 3].map(chainCost).join(' → '), `each dodge within ${P.chainWindow}s of the last costs more`], ['Stamina pause after a dodge', P.dodgeDelay + 's', ''],
-    ['Dodge duration', P.dodgeTime + 's', `then ${P.dodgeRecovery}s recovery; no invulnerability — get out of the zone`],
+    ['Dodge duration', P.dodgeTime + 's', `then ${P.dodgeRecovery}s recovery; invulnerable for the first ${P.dodgeIframe}s`],
     ['Injector', `+${P.healAmount} health`, `${P.healTime}s to use; ${P.injectors} carried, refilled at stations`], ['Flinch when hit', P.hurtStun + 's', 'can dodge or attack out after 0.1s'],
     ['Pulse Pistol', `${PISTOL.dmg} dmg · ${PISTOL.stg} stagger`, `${PISTOL.cd}s between shots, ${PISTOL.speed} px/s, ~${Math.round(PISTOL.speed * PISTOL.life)} px range; no magazine`]
   ];

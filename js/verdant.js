@@ -18,19 +18,19 @@ class Gardener extends Enemy {
     const b = this.beat(); return b - (this.clk % b);
   }
   wake() { this.dormant = false; this.state = 'intro'; this.t = 0; Sfx.play('roar'); G.shake(8); }
-  spd() { return this.d.speed * (1 + (this.phase - 1) * .12) * (this.boundT > 0 ? .45 : 1); }
+  spd() { return this.d.speed * (1 + (this.phase - 1) * .12); }
   update(dt) {
     if (this.dead) { this.deadT += dt; if (this.deadT > 1.4 && !this.reported) { this.reported = true; G.onGardenerDead(); } return; }
     if (this.dormant) return;
     this.clk += dt;
-    for (const k of ['flash', 'markT', 'boundT', 'showBar']) if (this[k] > 0) this[k] -= dt;
+    for (const k of ['flash', 'markT', 'showBar']) if (this[k] > 0) this[k] -= dt;
     this.stgT -= dt; if (this.stgT <= 0 && this.state !== 'broken') this.stg = Math.max(0, this.stg - this.d.poise * .15 * dt);
     this.t += dt; let tv = null;
     switch (this.state) {
       case 'intro': if (this.t >= 1.4) { this.state = 'chase'; this.t = 0; this.idle = .4; } break;
       case 'chase': tv = this.decide(dt); break;
       case 'attack': this.updSeq(dt); break;
-      case 'crashed': if (this.t >= 1.4) { this.state = 'chase'; this.t = 0; this.idle = .3; } break;
+      case 'crashed': if (this.t >= (this.openDur || 1.4)) { this.state = 'chase'; this.t = 0; this.idle = .3; } break;
       case 'stagger': if (this.t >= this.stagDur) { this.state = 'chase'; this.t = 0; this.idle = .3; } break;
       case 'broken': if (this.t >= 2.8) { this.state = 'chase'; this.t = 0; this.stg = 0; this.idle = .2; } break;
       case 'transition': if (this.t >= 1.8) { this.state = 'chase'; this.t = 0; this.idle = .5; } break;
@@ -48,16 +48,18 @@ class Gardener extends Enemy {
     const want = 190, radial = clamp((d - want) / 120, -1, 1), side = a + this.orbit * Math.PI / 2; // circle at a duelist's distance, closing or opening the gap
     const vx = Math.cos(side) * (1 - Math.abs(radial)) + Math.cos(a) * radial, vy = Math.sin(side) * (1 - Math.abs(radial)) + Math.sin(a) * radial, n = Math.hypot(vx, vy) || 1;
     if ((this.idle -= dt) > 0 || p.state === 'dead') return { x: vx / n * this.spd() * .7, y: vy / n * this.spd() * .7 };
-    const opts = [['combo', 4]];
-    if (d > 150) opts.push(['dash', 2]);
-    if (this.phase >= 2) opts.push(['petal', 1.6]);
+    // its repertoire grows each phase; it rarely repeats itself, and never three times running
+    const opts = [['combo', 3], ['seeds', d > 140 ? 2.2 : 1], ['spin', d < 240 ? 2 : .4]];
+    if (d > 150) opts.push(['dash', 1.8]);
+    if (this.phase >= 2) opts.push(['petal', 1.6], ['blink', 2]);
+    for (const o of opts) if (o[0] === this.last) o[1] *= this.last === this.last2 ? 0 : .25;
     let tot = 0; for (const o of opts) tot += o[1];
     let r = Math.random() * tot; for (const [k, w] of opts) { r -= w; if (r <= 0) { this.begin(k); return null; } }
     return null;
   }
   begin(kind) {
     const b = this.beat(), now = G.time; let first = now + this.toBeat(); if (first - now < .2) first += b;
-    const items = [];
+    const items = []; this.last2 = this.last; this.last = kind;
     if (kind === 'combo') {
       const n = 2 + this.phase, late = [0, 0, .3, .4][this.phase]; let at = first + b;
       for (let i = 0; i < n; i++) { if (i > 0) at += Math.random() < late ? b * 1.5 : b; items.push({ kind: 'cut', at }); } // some strikes hold half a beat
@@ -65,18 +67,38 @@ class Gardener extends Enemy {
       VStory.call('combo');
     } else if (kind === 'dash') { items.push({ kind: 'dash', at: first + b * 2 }); VStory.call('dash'); }
     else if (kind === 'petal') { items.push({ kind: 'petal', at: first + b * 2 }); this.gaps = G.makeGaps(3); VStory.call('petal'); }
+    else if (kind === 'seeds') { // seeds thrown on the beat, each landing where you stood just before (phase 3: on the half-beat)
+      const n = 2 + this.phase, step = this.phase === 3 ? b * .5 : b; for (let i = 0; i < n; i++) items.push({ kind: 'seed', at: first + b * 2 + i * step });
+      VStory.call('seeds');
+    } else if (kind === 'spin') { // a pirouette: a ring of blades around it. From phase 2 a second one follows, half a beat late
+      items.push({ kind: 'spin', at: first + b * 2 }); if (this.phase >= 2) items.push({ kind: 'spin', at: first + b * 3.5 });
+      VStory.call('spin');
+    } else if (kind === 'blink') { // it vanishes and cuts from behind you; phase 3 follows up with another cut
+      items.push({ kind: 'blink', at: first + b * 2 }); if (this.phase === 3) items.push({ kind: 'cut', at: first + b * 3 });
+      VStory.call('blink');
+    }
     let prev = now; for (const it of items) { it.from = prev; prev = it.at; }
     this.seq = { kind, items, i: 0 }; this.state = 'attack'; this.t = 0; this.atk = { id: kind };
     Sfx.play(kind === 'dash' ? 'telered' : 'tele');
   }
   cur() { return this.seq && this.seq.items[this.seq.i]; }
   // where the current item will land: its aim follows you until just before it lands, then holds
-  lockT(it) { return it.kind === 'cut' ? .2 : .35; }
+  lockT(it) { return it.kind === 'cut' ? .2 : it.kind === 'seed' ? .45 : .35; }
   updSeq(dt) {
     const it = this.cur(); if (!it) return this.endSeq();
     const now = G.time, tgt = G.player, locked = now >= it.at - this.lockT(it);
     this.vx *= .8; this.vy *= .8;
-    if (!locked || it.zx === undefined) { this.face = turnTo(this.face, angTo(this, tgt), dt * 12); it.zx = this.x; it.zy = this.y; it.face = this.face; it.L = this.reachLen(it, tgt); }
+    if (it.kind === 'spin' && !locked && dist(this, tgt) > 70) { const a = angTo(this, tgt); this.vx = Math.cos(a) * this.spd() * .85; this.vy = Math.sin(a) * this.spd() * .85; } // it glides in, turning
+    if (!locked || it.zx === undefined) {
+      this.face = turnTo(this.face, angTo(this, tgt), dt * 12); it.zx = this.x; it.zy = this.y; it.face = this.face; it.L = this.reachLen(it, tgt);
+      if (it.kind === 'seed') { it.zx = tgt.x; it.zy = tgt.y; } // lands where you are
+      if (it.kind === 'blink') { // behind you, facing you (or beside you if a wall is in the way)
+        const a = angTo(this, tgt); let bx = tgt.x + Math.cos(a) * 110, by = tgt.y + Math.sin(a) * 110;
+        if (World.solidPx(bx, by)) { bx = tgt.x + Math.cos(a + Math.PI / 2) * 110; by = tgt.y + Math.sin(a + Math.PI / 2) * 110; }
+        if (World.solidPx(bx, by)) { bx = this.x; by = this.y; }
+        it.zx = bx; it.zy = by; it.face = Math.atan2(tgt.y - by, tgt.x - bx);
+      }
+    }
     if (now >= it.at && !it.done) { it.done = true; this.resolve(it); this.seq.i++; if (!this.cur()) this.endSeq(); }
   }
   reachLen(it, tgt) {
@@ -87,6 +109,9 @@ class Gardener extends Enemy {
   zoneOf(it) { // the true hit area of a sequence item
     if (!it || it.zx === undefined) return null;
     if (it.kind === 'petal') return { kind: 'circle', cx: it.zx, cy: it.zy, R: 105 };
+    if (it.kind === 'seed') return { kind: 'circle', cx: it.zx, cy: it.zy, R: 62 };
+    if (it.kind === 'spin') return { kind: 'circle', cx: it.zx, cy: it.zy, R: 128 };
+    if (it.kind === 'blink') return { kind: 'sector', cx: it.zx, cy: it.zy, face: it.face, R: 96 + this.r, h: .6, T: 0 };
     if (it.kind === 'cut') return { kind: 'sector', cx: it.zx, cy: it.zy, face: it.face, R: 100 + this.r, h: .42, T: it.L - 100 };
     return { kind: 'line', cx: it.zx, cy: it.zy, face: it.face, L: it.L, w: 34 };
   }
@@ -107,24 +132,31 @@ class Gardener extends Enemy {
       this.x = ex; this.y = ey; World.collide(this);
       Sfx.play(it.kind === 'cut' ? 'eswing' : 'charge');
     }
+    if (it.kind === 'blink') { // gone, and behind you
+      for (let k = 0; k < 6; k++) G.ghosts.push({ x: lerp(this.x, it.zx, k / 6), y: lerp(this.y, it.zy, k / 6), face: this.face, t: k * .02 });
+      G.burst(this.x, this.y, 14, '#f2b8e0', 200, 3, .5); this.x = it.zx; this.y = it.zy; this.face = it.face; World.collide(this); Sfx.play('eswing');
+    }
+    if (it.kind === 'seed') { G.burst(it.zx, it.zy, 16, '#f2b8e0', 220, 3, .6); G.ring(it.zx, it.zy, 62, '#f2b8e0'); Sfx.play('hit'); G.shake(3); }
+    if (it.kind === 'spin') { G.ring(it.zx, it.zy, 128, '#f2b8e0'); G.burst(it.zx, it.zy, 24, '#f2b8e0', 320, 3, .5); Sfx.play('eswing'); G.shake(5); }
     if (it.kind === 'petal') {
       G.ring(it.zx, it.zy, 105, '#f2b8e0'); G.burst(it.zx, it.zy, 30, '#f2b8e0', 300, 3, .8); Sfx.play('slam'); G.shake(8);
       G.waves.push({ x: it.zx, y: it.zy, r: 105, max: 460, speed: 300, thick: 18, dmg: 12, hit: false, col: '#f2b8e0', gaps: this.gaps });
     }
-    const dmg = { cut: 13, dash: 20, petal: 20 }[it.kind];
+    const dmg = { cut: 13, dash: 20, petal: 20, seed: 12, spin: 16, blink: 15 }[it.kind];
     if (this.inZone(z, p)) G.hitPlayer(this, { dmg, red: true, kb: 280, owner: this });
     else if (this.nearZone(z, p)) G.nearMiss();
   }
   nearZone(z, p) { const big = Object.assign({}, z, z.kind === 'circle' ? { R: z.R + 60 } : z.kind === 'line' ? { w: z.w + 50 } : { R: z.R + 60, h: z.h + .4 }); return this.inZone(big, p); }
   endSeq() {
     const k = this.seq && this.seq.kind; this.seq = null; this.atk = null;
-    if (k === 'combo' && this.state === 'attack') { this.state = 'crashed'; this.t = 0; VStory.call('open'); G.toastOnce('gopen', 'It’s open after a combo — strike now!'); } // the opening after the dance
+    if ((k === 'combo' || k === 'spin') && this.state === 'attack') { // the opening after the dance; a pirouette leaves it dizzy for a moment
+      this.state = 'crashed'; this.t = 0; this.openDur = k === 'combo' ? 1.4 : .9; VStory.call('open'); G.toastOnce('gopen', 'It’s open after a combo or a spin — strike now!');
+    }
     else { this.state = 'chase'; this.t = 0; this.idle = this.beat() * (this.phase === 3 ? 1 : 2); }
   }
   immune() { return this.state === 'intro' || this.state === 'transition'; }
   hitMods(h, behind) {
     let dm = 1, sm = 1, tag = null;
-    if (this.boundT > 0 && h.from === G.player) { this.boundT = 0; return h.kinetic ? { dm: WRAP.punish, sm: WRAP.punishStg, tag: 'punish' } : { dm: WRAP.other, sm: 1.2, tag: null }; }
     if (this.state === 'crashed') { dm = 1.75; sm = 2; tag = 'core'; }
     else if (behind) dm = 1.15;
     return { dm, sm, tag };
@@ -208,7 +240,7 @@ class Gardener extends Enemy {
     g.fillStyle = this.fc(dark ? '#23402a' : '#2c5234'); for (let k = -2; k <= 2; k++) { g.save(); g.rotate(Math.PI + k * .32 + Math.sin(this.anim + k) * .08); g.beginPath(); g.ellipse(18, 0, 20, 5, 0, 0, TAU); g.fill(); g.restore(); }
     g.fillStyle = this.fc('#3d6a44'); g.beginPath(); g.ellipse(-2, 0, 11, 14, 0, 0, TAU); g.fill(); // a slender body
     // the off arm, and the blade arm: drawn back in a wind-up, thrown forward on the strike
-    const cut = it && it.kind === 'cut', back = cut || (it && it.kind === 'dash') ? wind : 0;
+    const cut = it && (it.kind === 'cut' || it.kind === 'blink' || it.kind === 'spin'), back = cut || (it && it.kind === 'dash') ? wind : 0;
     g.strokeStyle = this.fc('#4d7a4a'); g.lineWidth = 3; g.beginPath(); g.moveTo(0, -10); g.lineTo(10, -16); g.stroke();
     g.save(); g.translate(2, 10); g.rotate((this.dormant ? .9 + Math.sin(G.time * 1.3) * .15 : -.3) + back * 1.6 - (this.zoneFlash && G.time < this.zoneFlash.until ? 1.1 : 0)); // at rest the blade hangs low, as it tends the flowers
     g.fillStyle = this.fc('#5a3f2a'); g.fillRect(0, -2, 10, 4);

@@ -38,7 +38,7 @@ const Story = {
   onMini(type) { if (type !== 'alpha' || this.seen().reyes2) this.radio(type); },
   onBoss(phase) { this.radio(phase > 1 ? 'boss' + phase : 'boss', false); },
   onDeath() {
-    if (G.bossActive) { this.radioQ = []; this.radio('bossDeath', false); this.gap = 1.2; return; }
+    if (G.bossActive) { this.radioQ = []; this.radio(G.boss && G.boss.type === 'gardener' ? 'gardenerDeath' : 'bossDeath', false); this.gap = 1.2; return; }
     if (G.save.bossDead || Math.random() < .5) return;
     let i; do i = Math.floor(Math.random() * RADIO.taunts.length); while (i === this.lastTaunt && RADIO.taunts.length > 1);
     this.lastTaunt = i; this.radioQ.push([RADIO.taunts[i]]); this.gap = 1.2; // after the fall has sunk in

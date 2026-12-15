@@ -4,7 +4,6 @@ class Enemy {
   constructor(type, x, y) {
     const d = ENEMY_DEFS[type];
     this.type = type; this.d = d; this.x = x; this.y = y; this.home = { x, y }; this.r = d.r;
-    this.boundT = 0;
     this.hp = d.hp; this.maxHp = d.hp; this.stg = 0; this.stgT = 0; this.unbal = false;
     this.state = 'idle'; this.t = 0; this.face = rand(0, TAU); this.vx = 0; this.vy = 0;
     this.cds = {}; this.atk = null; this.steps = null; this.step = 0; this.hitDone = false; this.fired = false;
@@ -14,7 +13,7 @@ class Enemy {
   wmul() { return this.p2 ? .85 : 1; }
   get name() { return this.d.name; }
   tgt() { const d = G.decoy; return d && this.lure === d ? d : G.player; } // Afterimage: lured enemies go for the echo
-  spd() { return this.d.speed * (this.p2 ? this.d.phase2.speed : 1) * (this.boundT > 0 ? .45 : 1); }
+  spd() { return this.d.speed * (this.p2 ? this.d.phase2.speed : 1); }
   attackList() { return this.p2 ? this.d.attacks.concat(this.d.phase2.attacks) : this.d.attacks; }
   enterP2() { // half-health turn: like the Excavator's armour break, in miniature
     const P2 = this.d.phase2; this.p2 = true; this.atk = null; this.stg = 0; this.unbal = false;
@@ -50,14 +49,14 @@ class Enemy {
     if (this.markT > 0) this.markT -= dt;
     if (this.showBar > 0) this.showBar -= dt;
     for (const k in this.cds) this.cds[k] -= dt;
-    if (this.boundT > 0) this.boundT -= dt;
     this.stgT -= dt;
     if (this.stgT <= 0 && this.state !== 'broken') { this.stg = Math.max(0, this.stg - this.d.poise * .35 * dt); if (this.stg < this.d.poise * .5) this.unbal = false; }
     this.t += dt;
     if (this.hop && this.state !== 'attack') this.hop = 0; // a leap cut short mid-air comes back down
     const p = G.player, D = this.d; let tv = null;
     switch (this.state) {
-      case 'wrapped': this.vx *= Math.exp(-6 * dt); this.vy *= Math.exp(-6 * dt); if (this.boundT <= 0) { this.state = 'chase'; this.t = 0; } break;
+      case 'swung': this.vx = this.vy = 0; if (!G.swing || G.swing.e !== this) { this.state = 'stagger'; this.t = 0; this.stagDur = .3; } break; // G.updSwing moves it
+      case 'flung': { const k = Math.exp(-2.4 * dt); this.vx *= k; this.vy *= k; if (this.t > .7 || Math.hypot(this.vx, this.vy) < 140) { this.state = 'stagger'; this.t = 0; this.stagDur = .35; } break; }
       case 'idle': {
         if (p.state !== 'dead' && !G.safeAt(p.x, p.y) && dist(this, p) < D.aggro && World.los(this.x, this.y, p.x, p.y)) { this.aggro(); break; }
         const dh = dist(this, this.home);
@@ -80,8 +79,14 @@ class Enemy {
       case 'crashed': if (this.t >= this.crashDur) { this.state = 'chase'; this.t = 0; } break;
     }
     if (tv) { const k = 1 - Math.exp(-10 * dt); this.vx = lerp(this.vx, tv.x, k); this.vy = lerp(this.vy, tv.y, k); }
-    else if (this.state !== 'attack') { const k = Math.exp(-8 * dt); this.vx *= k; this.vy *= k; }
+    else if (this.state !== 'attack' && this.state !== 'flung') { const k = Math.exp(-8 * dt); this.vx *= k; this.vy *= k; }
+    const flySpd = this.state === 'flung' ? Math.hypot(this.vx, this.vy) : 0;
     this.bumped = World.move(this, this.vx * dt, this.vy * dt);
+    if (flySpd) { // flung by the whip: a wall, brambles or another enemy hurts
+      const o = this.bumped ? null : G.enemies.find(o => o !== this && !o.dead && !o.dormant && dist(o, this) < o.r + this.r);
+      if (flySpd >= WHIP_SWING.minV && (this.bumped || o)) G.smash(this, flySpd, this.bumped && World.touches(this, 7), o);
+      else if (this.bumped) { this.vx *= .3; this.vy *= .3; }
+    }
     this.anim += dt * (2 + Math.hypot(this.vx, this.vy) / 14);
   }
 
@@ -202,10 +207,7 @@ class Enemy {
 
   hitMods(h, behind, front) {
     let dm = 1, sm = 1, tag = null;
-    if (this.boundT > 0 && h.from === G.player) { // wrapped by the whip: a heavy blow on it is the punish
-      this.boundT = 0; if (this.state === 'wrapped') { this.state = 'stagger'; this.t = 0; this.stagDur = .35; }
-      return h.kinetic ? { dm: WRAP.punish, sm: WRAP.punishStg, tag: 'punish' } : { dm: WRAP.other, sm: 1.3, tag: null };
-    }
+    if (h.impact) return { dm: 1, sm: 1, tag: 'core' }; // smashed by the whip: no shield or back-hit rules
     if (this.state === 'crashed') return { dm: 1.75, sm: 2, tag: 'core' };
     if (this.d.shield && !this.shieldBroken && front && this.state !== 'broken' && this.state !== 'stagger') {
       if (h.ranged) { dm = 0; sm = .2; } else if (h.kinetic) { dm = .6; sm = 1.4; } else { dm = .15; sm = .3; }
@@ -230,9 +232,8 @@ class Enemy {
     dmg = Math.max(m.dm > 0 ? 1 : 0, Math.round(dmg));
     const armored = m.tag === 'shield' || (arm > .2 && (h.pen ?? .3) < .5);
     this.hp -= dmg; this.flash = .1; this.showBar = 4;
-    G.num(this.x + rand(-6, 6), this.y - this.r - 8, m.tag === 'core' || m.tag === 'punish' ? dmg + '!' : dmg, m.tag === 'punish' ? '#ffd27a' : m.tag === 'core' ? '#7ff7e4' : armored ? '#a9b4c0' : '#fff6e0');
-    if (m.tag === 'punish') { G.num(this.x, this.y - this.r - 30, 'Punish', '#ffd27a'); G.ring(this.x, this.y, this.r + 22, '#ffd27a'); G.shake(8); G.hitstop = Math.max(G.hitstop, .12); }
-    Sfx.play(m.tag === 'core' || m.tag === 'punish' ? 'core' : armored ? 'armor' : 'hit');
+    G.num(this.x + rand(-6, 6), this.y - this.r - 8, m.tag === 'core' ? dmg + '!' : dmg, m.tag === 'core' ? '#7ff7e4' : armored ? '#a9b4c0' : '#fff6e0');
+    Sfx.play(m.tag === 'core' ? 'core' : armored ? 'armor' : 'hit');
     G.burst(h.from.x * .3 + this.x * .7, h.from.y * .3 + this.y * .7, armored ? 6 : 8, armored ? '#ffe2a8' : this.d.ichor, 200, 2, .35);
     if (m.tag === 'shield' && !h.kinetic && !h.ranged) G.toastOnce('shield', 'The shield absorbs frontal attacks. Get behind it — or bring something heavy.');
     if (armored && m.tag !== 'shield' && h.pen < .3) G.toastOnce('armor', 'Your weapon barely scratches this armour.');
@@ -367,11 +368,6 @@ class Enemy {
     if (this.state === 'stagger' || this.state === 'broken' || this.state === 'crashed') g.rotate(Math.sin(G.time * 30) * .08);
     this['draw_' + this.type](g, wind, act, s);
     g.restore();
-    if (this.boundT > 0 && !this.dead) { // wrapped: coils of the whip around it
-      g.save(); g.translate(this.x, this.y); g.strokeStyle = '#a8e07a'; g.lineWidth = 3;
-      for (let k = 0; k < 3; k++) { g.beginPath(); g.ellipse(0, k * 5 - 7, this.r + 3, (this.r + 3) * .4, 0, 0, TAU); g.stroke(); }
-      g.restore();
-    }
   }
   // ── the Verdant's creatures (facing +x)
   vine(g, L, curl, col, w) { // a lashing vine from the origin out to L, curling back as it winds up

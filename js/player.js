@@ -91,6 +91,7 @@ class Player {
     if (tv) { const k = 1 - Math.exp(-22 * dt); this.vx = lerp(this.vx, tv.x, k); this.vy = lerp(this.vy, tv.y, k); }
     else if (this.state !== 'dodge') { const k = Math.exp(-9 * dt); this.vx *= k; this.vy *= k; }
     World.move(this, this.vx * dt, this.vy * dt);
+    if (this.yankT > 0) { this.yankT -= dt; World.move(this, this.yx * dt, this.yy * dt); } // the whip pulls you to something too heavy to swing
     const spd = Math.hypot(this.vx, this.vy); if (spd > 30) this.walk += dt * spd / 28;
 
     if (this.stDelay > 0) this.stDelay -= dt;
@@ -100,6 +101,7 @@ class Player {
   actions(limited) {
     const I = Input, S = G.save;
     if (I.take('dodge')) { if (this.canSpend()) { this.startDodge(); return true; } Sfx.play('empty'); }
+    if (G.swing && I.take('light')) { G.releaseSwing(); return true; } // swinging something: a click lets it fly
     if (I.peek('light') && this.canSpend()) {
       I.take('light'); const fin = G.finisherTarget();
       if (fin) this.startFinisher(fin); // a broken enemy in reach: the click is the finisher
@@ -113,7 +115,7 @@ class Player {
       Sfx.play('empty'); if (S.inj <= 0) G.toast('No injectors left — rest at a Resonance Station', 1.4);
     }
     if (I.take('swap')) {
-      if (S.slots[1 - S.active]) { this.state = 'swap'; this.t = 0; this.swapped = false; Sfx.play('swing'); return true; }
+      if (S.slots[1 - S.active]) { G.releaseSwing(); this.state = 'swap'; this.t = 0; this.swapped = false; Sfx.play('swing'); return true; }
       G.toast('Only one melee weapon equipped', 1.2);
     }
     if (I.take('interact')) { G.interact(); if (this.state !== 'free') return true; }
@@ -131,6 +133,7 @@ class Player {
     this.state = 'dodge'; this.t = 0; this.atk = null; this.queued = null;
     // chained dodges get more expensive: 18, 29, 40, 50…
     this.dchain = G.time - (this.lastDodge ?? -9) < PLAYER.chainWindow ? (this.dchain || 0) + 1 : 0; this.lastDodge = G.time;
+    this.iframeT = Math.max(this.iframeT, this.dchain ? PLAYER.dodgeIframeChain : PLAYER.dodgeIframe); this.iframe = true; // a sliver of invulnerability, less when mashed
     this.lastDodgeCost = Math.min(this.st, PLAYER.dodgeCost * (1 + PLAYER.chainMul * this.dchain)); this.deadeyeUsed = false;
     this.useSt(PLAYER.dodgeCost * (1 + PLAYER.chainMul * this.dchain)); this.stDelay = Math.max(this.stDelay, PLAYER.dodgeDelay);
     if (G.perk('after')) G.spawnDecoy(this);
@@ -221,7 +224,7 @@ class Player {
       const blow = { dmg: a.dmg * this.strMul * cm * ctr * (marked ? 1.5 : 1), stg: a.stg * cm * (this.isCounter ? 1.5 : 1) + (marked ? e.d.poise * .35 : 0), kinetic: !!W.kinetic, pen: W.armorPen, from: this, fast: !!W.fast, backstab: !!a.rift };
       if (marked) { e.markT = 0; G.num(e.x, e.y - e.r - 40, 'Marked', '#ffd27a'); G.ring(e.x, e.y, e.r + 12, '#ffd27a'); }
       e.takeHit(blow);
-      if (W.wrap && !e.dead) G.wrap(e);
+      if (W.hook && !e.dead) G.hook(e, a);
       if (this.isCounter && G.perk('echo')) G.echoes.push({ t: .3, e, x: this.x, y: this.y, face: this.face, w: this.wkey, reach: a.reach || 60, hit: Object.assign({}, blow, { from: { x: this.x, y: this.y } }) });
       this.res = Math.min(100, this.res + (a.kind === 'light' ? 3 : 6) + (this.isCounter ? 12 : 0));
       if (this.isCounter) {
@@ -359,6 +362,7 @@ class Player {
     g.save(); g.translate(this.x, this.y);
     g.fillStyle = 'rgba(0,0,0,.35)'; g.beginPath(); g.ellipse(0, 7, 14, 7, 0, 0, TAU); g.fill();
     if (this.state === 'dodge') g.scale(1.08, .9);
+    if (this.state === 'dodge' && this.iframeT > 0) { g.fillStyle = 'rgba(200,255,248,.35)'; g.beginPath(); g.arc(0, 0, 22, 0, TAU); g.fill(); } // the invulnerable instant
     g.rotate(this.face);
     if (this.frenzyT > 0) { const gr = g.createRadialGradient(0, 0, 6, 0, 0, 30); gr.addColorStop(0, `rgba(255,140,60,${.25 + .15 * Math.sin(G.time * 20)})`); gr.addColorStop(1, 'rgba(255,140,60,0)'); g.fillStyle = gr; g.beginPath(); g.arc(0, 0, 30, 0, TAU); g.fill(); }
     // charge glow

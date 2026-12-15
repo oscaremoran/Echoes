@@ -7,9 +7,10 @@ const PLAYER = {
   hp: 100, hpPerVit: 10, st: 100, stPerEnd: 8, dmgPerStr: .06,
   speed: 300, healSpeed: 100,
   stRegen: 60, stDelay: .25, exhaust: 1,
-  // dodging is a burst of movement with NO invulnerability: get out of the red zone, don't roll through it.
+  // dodging is a burst of movement with only a sliver of invulnerability at its start (dodgeIframe; dodgeIframeChain on a
+  // back-to-back dodge): timed late, you slip through a hit; mashed or early, you still need to get out of the red zone.
   // Dodges chained within chainWindow cost more each time, and stamina waits longer to refill after one.
-  dodgeCost: 18, dodgeTime: .32, dodgeRecovery: .16, dodgeDelay: .5, chainWindow: .9, chainMul: .6,
+  dodgeCost: 18, dodgeIframe: .14, dodgeIframeChain: .06, dodgeTime: .32, dodgeRecovery: .16, dodgeDelay: .5, chainWindow: .9, chainMul: .6,
   healAmount: 35, healTime: .35, injectors: 3, hurtStun: .2, vigorHp: 15, // each Vigor graft found on the map
   regen: 3, regenDelay: 3 // HP/s you slowly heal while no enemy is left in your area, starting this long after your last hit
 };
@@ -45,18 +46,23 @@ const WEAPONS = {
     dstrike: { w: .12, a: .14, r: .5, dmg: 30, stg: 30, st: 10, reach: 94, width: 40, lunge: 300, cancel: .35 },
     ability: { name: 'Seismic Pulse', cost: 45, w: .6, a: .12, r: .6, dmg: 34, stg: 55, st: 0, aoe: true, radius: 160, offset: 0, lunge: 0, cancel: .4, quake: true }
   },
-  // The Verdant's weapon: weak on its own. A hit pulls the enemy in and wraps it; swap to something heavy and punish.
+  // The Verdant's weapon: a lash hooks an enemy and you swing it around you (it follows your cursor). Smash it into a wall,
+  // brambles or another enemy for big damage; click again (or wait) to let go and fling it. Heavy or rooted things can't be
+  // swung: the lash yanks you to them instead.
   whip: {
-    key: 'whip', name: 'Whip-Blade', col: '#a8e07a', armorPen: .2, early: 1, wrap: true,
-    blurb: 'Long, weak lashes that pull an enemy in and wrap it for a moment. Swap to the Hammer and punish it.',
+    key: 'whip', name: 'Whip-Blade', col: '#a8e07a', armorPen: .2, early: 1, hook: true,
+    blurb: 'Lash an enemy to hook it, then swing it with your cursor. Smash it into walls, brambles or other enemies. Click again to fling it.',
     light: [
-      { w: .14, a: .08, r: .34, dmg: 5, stg: 4, st: 12, reach: 150, width: 18, lunge: 30, cancel: .1 },
-      { w: .14, a: .08, r: .4, dmg: 6, stg: 4, st: 12, reach: 150, width: 18, lunge: 30, cancel: .1 }],
-    dstrike: { w: .05, a: .1, r: .3, dmg: 7, stg: 6, st: 6, reach: 170, width: 20, lunge: 200, cancel: .15 },
-    ability: { name: 'Binding Lash', cost: 40, w: .22, a: .12, r: .45, dmg: 8, stg: 10, st: 0, reach: 270, width: 34, lunge: 0, cancel: .3, pierce: true }
+      { w: .14, a: .08, r: .34, dmg: 7, stg: 5, st: 12, reach: 150, width: 18, lunge: 30, cancel: .1 },
+      { w: .14, a: .08, r: .4, dmg: 8, stg: 5, st: 12, reach: 150, width: 18, lunge: 30, cancel: .1 }],
+    dstrike: { w: .05, a: .1, r: .3, dmg: 9, stg: 6, st: 6, reach: 170, width: 20, lunge: 200, cancel: .15 },
+    ability: { name: 'Hurricane Lash', cost: 40, w: .22, a: .12, r: .45, dmg: 10, stg: 10, st: 0, reach: 270, width: 34, lunge: 0, cancel: .3, hookTime: 2, hookSpin: 1.4 }
   }
 };
-const WRAP = { time: 1.3, punish: 1.9, punishStg: 2.6, other: 1.2 }; // wrapped: held this long; a Hammer hit on it deals ×punish (other weapons ×other)
+// The whip's swing. time: how long you hold it (the special holds longer and spins faster); len: the tether once reeled in.
+// A smash at speed v deals (dmg + v × perV) × Strength, ignoring armour; brambles ×thorns. Below minV it just bumps.
+// The enemy it hits takes ×other. A fling throws it at its swing speed (capped at fling) and can smash the same way.
+const WHIP_SWING = { time: 1.1, len: 92, spring: 60, damp: 7, maxW: 13, minV: 300, dmg: 24, perV: .06, stg: 25, stgPerV: .045, thorns: 1.5, other: .6, fling: 820, yank: 620 };
 
 const PISTOL = { name: 'Pulse Pistol', dmg: 9, stg: 14, speed: 950, life: .6, cd: .26, max: 24,
   chargeT: .6, overCost: 2, overDmg: 26, overStg: 20, overPoise: .5 }; // no magazine: one small pool, refilled by caches and stations
@@ -247,7 +253,7 @@ const SPAWNS = [
 // Vance, a rival salvager, got here first, shot you down on the way in, and talks at you over the radio. His crew doesn't make it.
 // RADIO: Vance's lines, keyed by the moment that triggers them (js/story.js). SCENES: last-cams, replays of a crew member's last
 // moments, shown as a hologram when you walk into the place it happened. TUNNEL: Vance blows the shortcut to the Deep Bore.
-// ENDING: the confrontation in the Deep Bore and the final choice.
+// ENDING: the confrontation in the Deep Bore, where Vance talks you into fifty-fifty.
 const RADIO = {
   open: ['Morning, claim-jumper. That was a warning shot. It just happened to hit you.', 'The core’s mine. Walk home.'],
   flats: ['Still walking? Coast’s four hundred klicks that way. You’re going the wrong way, by the way.', 'Why don’t you just take the service tunnel to the east? It’s much faster and safer.'],
@@ -263,10 +269,11 @@ const RADIO = {
   boss2: ['It vents when it hits the wall! Hit the glowy bit!'],
   boss3: ['Rocks! Why is it always rocks!'],
   bossDeath: ['Get up. Please. I can’t reach the core from here.'],
+  gardenerDeath: ['Up. Get up. It’s still dancing and I’m a terrible partner.'],
   // the Verdant: partners now. He's wry, he's useful, and he's never quite where he said he'd be.
   warden: ['Was that the big tree? I heard it from the river. Did it… walk?', 'Don’t answer that. I don’t want to know.'],
   thornwell: ['That’s Camp Thornwell. Halvorsen’s science team. They stopped answering a month ago.', 'If you see anybody, don’t wave.'],
-  whip: ['A Thornwell whip-blade. Crack it, grab something, then hit it with something heavy.', 'Ask me how I know.'],
+  whip: ['A Thornwell whip-blade. Hook something, swing it, aim for a wall.', 'Or the brambles. The brambles are funnier.'],
   hale: ['…That was Hale. Head of security. He sold me a crate of flares once.', 'Decent guy. Let’s keep moving.'],
   canopy: ['It’s dark under there. Keep your back to a tree.', 'That’s what I’m doing. It’s not helping.'],
   taunts: ['That looked like it hurt.', 'Take your time. I’m not.', 'You know you can dodge, right?', 'Still alive? Huh. Persistent.']
@@ -349,6 +356,7 @@ const VERDANT = {
   glade: ['Good news: I found the fragment. It’s inside the Gardener.', 'Bad news: it’s noticed us.', 'Stay off its line. I’ll call its moves from here.'],
   calls: {
     combo: ['Here it comes!', 'Watch the blade!', 'It’s dancing again!'], dash: ['Off the line!', 'Line! Move!'], petal: ['Find a gap!', 'Petals — find a gap!'],
+    seeds: ['Seeds! Keep moving!', 'Incoming — don’t stand still!'], spin: ['It’s spinning — back off!', 'Get clear!'], blink: ['Behind you!', 'Where’d it — behind you!'],
     open: ['Now! It’s open!', 'Hit it!'], phase2: ['It’s blooming. That can’t be good.'], phase3: ['The trees are closing in!']
   },
   ending: ['Two of five. Halvorsen’s going to be thrilled.', 'You hold this one. Shows trust. …I’ll hold the next one.'],
@@ -405,7 +413,7 @@ const PICKUPS = [
 const SIGNS = [
   { x: 11, y: 77, t: 'WASD move · Space dodge' },
   { x: 27, y: 70, t: 'Click to attack' },
-  { x: 32, y: 68, t: 'Red ground shows where attacks land — dodge out of it, not through it' },
+  { x: 32, y: 68, t: 'Red ground shows where attacks land — dodge out of it, or dodge just as it hits' },
   { x: 68, y: 62, t: 'SERVICE TUNNEL → DEEP BORE' }
 ];
 
